@@ -1,0 +1,69 @@
+# Configuration
+
+Everything that differs between deployments is configuration in Desk. Nothing about sites, companies,
+warehouses, price lists, taxes or credentials is in code.
+
+## Roles
+
+| Role | Can |
+|---|---|
+| **Sanvidhi POS Administrator** | Everything below, plus Site Connections (incl. credentials), Settings, trusted hosts. |
+| **Sanvidhi POS Manager** | Profiles, terminals, customer mappings; retry failed checkouts; returns; sees all transactions and the audit log. |
+| **Sanvidhi POS Cashier** | Sell on the profiles they belong to: products, cart, customers, checkout, receipts, recording payments. Sees only their own transactions. |
+| **Sanvidhi POS Auditor** | Read-only: dashboard, every transaction, invoice batches, audit log, recovery queue. Cannot sell, retry or change anything. |
+
+*System Manager* has Administrator rights. Every API checks roles on the server; hiding a button is never the only protection.
+
+## Sanvidhi POS Settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Default Request Timeout | 20 s | Used when a connection has none. |
+| Default Max Retry Attempts | 3 | Used when a connection has none. |
+| Preview Expiry | 30 min | An unconfirmed checkout preview is discarded (its remote drafts deleted) after this. |
+| Product Cache Lifetime | 60 min | The hourly sync refreshes sites whose cache is older than this. |
+| Product Sync Page Size | 200 | Items fetched per API call during sync. |
+| Trusted Hosts | — | Hosts allowed to resolve to private addresses. |
+| Allow plain HTTP for trusted hosts | off | Development only; also requires developer mode. |
+
+## Site Connections
+
+See [site-connection-guide.md](site-connection-guide.md).
+
+## POS Profiles
+
+A profile is a selling configuration. Each one has:
+
+- **Sites** — which business sites' products this counter may sell. A cashier never sees products of other sites.
+- **Users** — cashiers allowed to use it. Managers and administrators can use every profile.
+- **Default Customer** (optional), **Allow Discount** with **Max Discount %**, **Allow Returns**.
+
+Discounts are percentages sent to ERPNext as input; ERPNext applies them and its pricing rules.
+
+## POS Terminals
+
+Optional. A terminal names a physical counter and binds it to a profile; the terminal is recorded on each
+transaction.
+
+## Customer mappings
+
+A local Customer on the POS site is linked to a customer on each business site through **Sanvidhi Customer
+Mapping**. Mappings are created only explicitly — from the terminal's customer dialog or the Customers page:
+
+- **Link** to an existing remote customer (searched and verified on that site), or
+- **Create** the customer on that site (only if the connection allows customer creation; the site applies
+  its own mandatory fields and validation).
+
+Customers are never merged or duplicated automatically. If a selected customer is not mapped on a site in
+the cart, checkout stops and asks the cashier to link or create — or to sell as walk-in.
+
+## Scheduled jobs
+
+| Job | When | Does |
+|---|---|---|
+| `retry_service.auto_retry` | every 5 min | Retries failed invoice batches on sites with *Automatic Retry*, honouring back-off and attempt limits. |
+| `retry_service.recover_stuck` | every 5 min | Re-processes a checkout left in *Processing* (e.g. a worker crash), safely via reconciliation. |
+| `retry_service.expire_stale_previews` | every 5 min | Deletes remote drafts of unconfirmed previews; cart returns to Draft. |
+| `product_service.scheduled_sync` | hourly (long) | Refreshes stale product caches. |
+
+The Operation Log is cleared after 90 days by Frappe's standard log clearing (change it in **Log Settings**).

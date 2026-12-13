@@ -2,66 +2,82 @@
 
 **One Checkout. Multiple Businesses. One Experience.**
 
-Sanvidhi POS is a unified Point of Sale application for multiple ERPNext sites, built as a native
-[Frappe](https://frappe.io/framework) app for Frappe Framework v16 and ERPNext v16.
+Sanvidhi POS is a multi-company, multi-site Point of Sale built as a native [Frappe](https://frappe.io/framework)
+app for Frappe Framework v16 and ERPNext v16. A cashier sells items that belong to several independent
+ERPNext sites from **one cart and one checkout**. Each business's legal Sales Invoice is created **on that
+business's own ERPNext site**, through its REST API, and the customer gets one consolidated receipt.
 
-> **Status:** early development. The app skeleton is in place; POS functionality is not implemented yet.
+## What it does
 
-## What it will do
+- **Site connections** — connect any number of ERPNext sites from Desk. Credentials are encrypted and never
+  sent to the browser. A **Test Connection** button checks HTTPS, authentication, API, company, permissions,
+  warehouse and price list without creating anything.
+- **Products** — items, prices, stock, barcodes and images are synchronised from every site into a search
+  cache. Each product keeps its source site, so the same item code on two sites is two products.
+- **POS Terminal** — touch-friendly Desk page: search, barcode scanning, category and business filters, one
+  cart grouped by business, quantity/UOM/discount, hold and restore carts, keyboard shortcuts.
+- **Customers** — local customers linked explicitly to customers on each site. Never merged or duplicated
+  automatically.
+- **Checkout** — two phases. *Prepare* asks each site to draft and price its own invoice (prices, pricing rules,
+  taxes and GST are computed by ERPNext), and shows one consolidated preview. *Confirm* submits each draft on
+  its own site.
+- **Reliability** — idempotency keys, reconciliation before every retry, partial completion, retry of only the
+  failed site, automatic retry, recovery of interrupted checkouts, full audit log.
+- **Receipts, transaction history, invoice recovery and returns** — returns create credit notes against the
+  original invoice on the original site.
+- **Payments** — recorded but deliberately **not settled**: collection and intercompany settlement are open
+  business decisions.
 
-A cashier works in one cart and one checkout. Each item in the cart belongs to an independent
-ERPNext site, and at checkout Sanvidhi POS:
+## Pages
 
-1. splits the cart by the ERPNext site that owns each item,
-2. creates a separate Sales Invoice on each of those sites through its REST API,
-3. keeps one central POS transaction reference, and
-4. prints one consolidated receipt that lists every site's invoice.
+Sanvidhi POS workspace → POS Home (dashboard) · POS Terminal · Products · Customers · Transactions ·
+Invoice Recovery · Returns · Site Connections · POS Profiles · Terminals · Settings · Customer Mappings ·
+Operation Log.
 
-## Design principles
+## Documentation
 
-- **Native Frappe.** A Frappe Desk page (JavaScript, HTML, CSS) for the POS screen, Python for
-  the backend, and DocTypes for the app's own data. No standalone frontend or separate backend.
-- **Each ERPNext site stays authoritative** for its own items, stock, warehouses, price lists,
-  taxes and GST, Sales Invoices, accounting and payment records. Sanvidhi POS does not duplicate
-  that logic; it uses the standard ERPNext documents and lifecycle.
-- **APIs only.** Remote sites are reached only through authenticated HTTPS APIs, never through
-  direct database access.
-- **Configuration, not code.** Site URLs, companies, warehouses and price lists are configured in
-  the app, not hardcoded. Credentials are stored in encrypted fields and never sent to the browser.
-- **Payment settlement is an open decision.** How payments are collected and settled between
-  companies has not been decided, and the app does not assume a model.
+| Document | For |
+|---|---|
+| [Installation](docs/installation.md) | Installing and upgrading |
+| [Configuration](docs/configuration.md) | Roles, settings, profiles, terminals, customer mappings, scheduled jobs |
+| [Site connection guide](docs/site-connection-guide.md) | Connecting an ERPNext site; integration user and least-privilege roles |
+| [Checkout workflow](docs/checkout-workflow.md) | How a multi-site checkout, receipt and return work |
+| [Error recovery](docs/error-recovery.md) | Failures, retries, idempotency, audit |
+| [API reference](docs/api.md) | Whitelisted endpoints and their roles |
+| [Architecture](docs/architecture.md) | Design, DocTypes, security, open decisions |
+| [Testing](docs/testing.md) | Automated tests and the acceptance run |
+| [Developer guide](docs/developer-guide.md) | Code layout and rules |
+
+## Quick start
+
+```bash
+cd /path/to/your/bench
+bench get-app https://github.com/UdayDange-Dev/sanvidhi-pos --branch main
+bench --site pos.example.com install-app sanvidhi_pos
+```
+
+Then connect your ERPNext sites ([guide](docs/site-connection-guide.md)), create a POS Profile and open
+**Sanvidhi POS** from the Desk sidebar.
 
 ## Requirements
 
-| Component | Version |
-|---|---|
-| Frappe Framework | v16 |
-| ERPNext | v16 |
-| Python | 3.14 |
-| Node.js | 24 |
-| MariaDB | 11.8 |
+Frappe v16 and ERPNext v16 on the POS site and on every business site; Python 3.14; Node.js 24; MariaDB; Redis;
+a running scheduler and worker.
 
-## Installation
+## Design principles
 
-Install with the [bench](https://github.com/frappe/bench) CLI on a bench that already has ERPNext v16:
+- **Native Frappe.** Desk pages, DocTypes, whitelisted Python APIs. No standalone frontend or separate backend.
+- **Each ERPNext site stays authoritative** for its items, stock, prices, taxes and GST, invoices, accounting and
+  payments. Sanvidhi POS never sends rates or totals and never duplicates ERPNext logic.
+- **APIs only.** Remote sites are reached only through authenticated HTTPS APIs, never their databases.
+- **Configuration, not code.** No site URLs, companies, warehouses, price lists or credentials in code.
+- **Open decisions stay open.** Payment collection, settlement, cancellation and refunds are not implemented
+  until the business approves them ([list](docs/architecture.md#9-open-business-decisions-not-implemented-by-design)).
 
-```bash
-cd $PATH_TO_YOUR_BENCH
-bench get-app https://github.com/UdayDange-Dev/sanvidhi-pos --branch main
-bench --site your-site.localhost install-app sanvidhi_pos
-```
+## Security
 
-## Development
-
-This app uses `pre-commit` for formatting and linting (ruff, eslint, prettier, pyupgrade):
-
-```bash
-cd apps/sanvidhi_pos
-pre-commit install
-```
-
-Never commit site configuration, credentials, API secrets or database backups. The `.gitignore`
-blocks the common cases, but check `git status` before every commit.
+Never commit site configuration, credentials, API secrets or database backups. Report vulnerabilities
+privately to the publisher rather than in a public issue.
 
 ## License
 

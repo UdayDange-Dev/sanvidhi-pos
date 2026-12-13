@@ -1,0 +1,61 @@
+# Testing
+
+## Automated tests (mocked business sites)
+
+The test suite never contacts a real business site. `sanvidhi_pos/tests/fake_site.py` replaces the HTTP
+session and DNS resolver with **FakeSite**: an in-memory ERPNext that implements the API calls Sanvidhi POS
+makes (list, get, insert, submit, delete, permissions, `make_sales_return`) and behaves like ERPNext where it
+matters: it prices invoices itself from its price list, adds 18 % tax, refuses rates sent by the client,
+checks stock on submit and supports injected failures (HTTP 500/417, timeout before or after the remote
+action, site down). The fake session also asserts that every request uses TLS verification, a timeout, and no
+redirects.
+
+Fixtures (`tests/utils.py`) create two fake sites, `ASFSL-T` and `SAI-T`, with an item code that exists on both,
+non-stock and unpriced items, customers, test users for each role, and a POS profile.
+
+Enable tests on a **development** site once:
+
+```bash
+bench --site sanvidhi.localhost set-config allow_tests True
+```
+
+Run everything, or one module at a time (recommended on machines with little memory):
+
+```bash
+bench --site sanvidhi.localhost run-tests --app sanvidhi_pos
+bench --site sanvidhi.localhost run-tests --module sanvidhi_pos.tests.test_checkout
+```
+
+| Module | Tests | Covers |
+|---|---|---|
+| `test_security` | 26 | SSRF (private/reserved addresses, IP literals, smuggling patterns, DNS rebinding at request time), HTTP only for trusted hosts in dev mode, secrets encrypted at rest, never returned, only in the Authorization header, never logged, credential rotation and revocation, URL change forces re-test, role checks on every API, allowed HTTP verbs, cashier isolation and profile assignment, auditor read-only, input validators. |
+| `test_connections` | 11 | Successful test that creates nothing remotely, invalid credentials, timeout, unreachable site, wrong company/warehouse, missing read permission, Administrator-account warning, disabled/untested sites refused for invoicing, operation log, settings change resets status. |
+| `test_products` | 11 | Aggregation of both sites, same item code as two products, price and stock from the site, missing price not invented, search/filters/pagination, permitted sites only, barcode, resync, live refresh, an unavailable site does not break others, sync pagination. |
+| `test_cart` | 14 | Multi-site cart keeps identity, browser prices ignored, quantity merge, UOM conversion, invalid lines, discount limit, disabled site, edit only while Draft, hold/restore/discard; customer mapping per site and verified, never silently replaced, likely duplicates refused, create when absent, unmapped customer blocks that site. |
+| `test_checkout` | 21 | Single- and multi-site invoices, receipt, one and several site failures, retry of only the failed site without duplicates, timeout after submit and on draft insert reconciled, site down at prepare, duplicate confirm, preview hash, price change after confirm not submitted, stock shortage, back-to-cart/cancel delete drafts, completed transaction not cancellable, recovery of stuck processing, audit records, payments recorded but not settled. |
+| `test_returns` | 7 | Routing to the original site and invoice, quantity limits and duplicate prevention, original must be completed, foreign lines refused, unsubmitted site lines not returnable, returns disabled on profile, full return. |
+
+Last full run: **90 tests, all passing** (Frappe 16.65.0, ERPNext 16.63.0, Python 3.14).
+
+## Acceptance run against real ERPNext (development only)
+
+`dev/acceptance_loopback.py` runs the 15 acceptance steps against a real ERPNext v16 over HTTP. The development
+site is used as both the POS site and, through its own REST API, as two business sites bound to two different
+companies. It creates demo data on that site (a second company, items, stock, customers, an integration user
+with a read-only Item Price role) and refuses to run unless developer mode is on.
+
+```bash
+cd frappe-bench/sites     # with `bench start` running
+../env/bin/python ../apps/sanvidhi_pos/dev/acceptance_loopback.py sanvidhi.localhost http://sanvidhi.localhost:8005
+```
+
+It checks: both connections test successfully; products come from both sites with their own prices; a
+five-line cart from two businesses produces two submitted Sales Invoices in two companies; references and the
+consolidated receipt; a simulated failure (wrong credentials on one site) gives *Partially Completed*; retry
+completes only the failed site with no duplicate invoice; a return creates credit notes against each original
+invoice. Last run: **15/15 steps passed**.
+
+## Manual checks
+
+After UI changes, open each page as a cashier, a manager and an auditor:
+POS Home, Terminal, Products, Customers, Transactions (and a detail view), Invoice Recovery, Returns.

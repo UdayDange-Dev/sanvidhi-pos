@@ -1,0 +1,46 @@
+# Error recovery
+
+## Principle: unknown is not failed
+
+A request that timed out may still have succeeded on the business site. Sanvidhi POS therefore never
+"tries again from scratch". Every attempt first **reconciles** with the business site, using a key that never
+changes, and only then creates or submits what is truly missing.
+
+- Each invoice batch has an **idempotency key**: UUIDv5 of (transaction UUID, site code, batch type).
+- The key is written into the remote invoice's `remarks` as `[SPOS:<key>]`.
+- Reconciliation looks the invoice up by its recorded name, then by the marker:
+  - submitted → record it as Submitted (no new call),
+  - draft → reuse it,
+  - nothing → create it.
+
+## Scenarios
+
+| What happened | Result | What to do |
+|---|---|---|
+| A business site is down, rejects credentials, or validation fails | That batch **Failed**, others continue. Transaction **Partially Completed** (or **Failed** if none succeeded). | Fix the cause, then **Retry**. |
+| Timeout during submit | Batch marked Failed and retryable; the invoice may in fact be submitted. | Retry: reconciliation finds the submitted invoice and records it — no duplicate. |
+| Worker crashed mid-checkout | Transaction stays **Processing**. | Automatic: `recover_stuck` re-processes it after 15 minutes. |
+| Cashier closed the preview without confirming | Remote drafts remain. | Automatic: `expire_stale_previews` deletes them after the preview expiry; the cart returns to Draft. |
+| Prices changed on a business site after the preview | Draft total ≠ confirmed total → batch Failed, nothing submitted. | Go back to cart and prepare again. |
+| Double click on Confirm / repeated API call | Same request id → same result. A second confirm of a processing transaction does nothing. | — |
+| Retry clicked twice / retry while auto-retry runs | Row lock + status claim: only one process submits a batch. | — |
+
+## Retrying
+
+- **Manual:** Transaction → **Retry Failed** (Sanvidhi POS Manager/Administrator), or the **Invoice Recovery**
+  page, which lists every failed batch and stuck transaction with its error.
+- **Automatic:** on connections with *Enable Automatic Retry*, failed batches are retried every 5 minutes
+  after the back-off, up to *Max Retry Attempts*.
+- Only batches that are not Submitted are retried. A Submitted batch is never touched again.
+
+## Audit
+
+Every remote call and state change is written to **Sanvidhi Operation Log**: operation, status, site,
+transaction, batch, remote document, HTTP status, duration, safe error message, user. Credentials and request
+payloads are never logged. Managers and auditors see the log on the transaction detail page.
+
+## Things Sanvidhi POS will not do automatically
+
+- Cancel a submitted invoice (cancellation policy is an open business decision; use a return).
+- Move a failed business's items to another business.
+- Settle or allocate payment between businesses.
