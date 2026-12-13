@@ -53,3 +53,43 @@ jspm_packages/
 
 # Aider AI Chat
 .aider*
+
+# --- Sanvidhi POS: never commit secrets, site data or bench artefacts ---
+# Frappe site / bench configuration (contain DB passwords and secrets)
+site_config.json
+common_site_config.json
+sites/
+logs/
+*.log
+
+# Environment and secret files
+.env
+.env.*
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+secrets.*
+credentials.*
+
+# Database dumps and backups
+*.sql
+*.sql.gz
+*.dump
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+backups/
+
+# Build output and caches
+node_modules/
+dist/
+.ruff_cache/
+.pytest_cache/
+.coverage
+coverage/
+htmlcov/
