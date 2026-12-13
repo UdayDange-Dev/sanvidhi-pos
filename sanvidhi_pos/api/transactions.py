@@ -1,0 +1,107 @@
+# Copyright (c) 2026, AGRI SMART FARM SOLUTIONS LLP and contributors
+# For license information, please see license.txt
+
+"""Transaction history, details, receipts and recovery."""
+
+import frappe
+from frappe import _
+
+from sanvidhi_pos.api import as_int, remote_errors
+from sanvidhi_pos.services import checkout_service, retry_service
+from sanvidhi_pos.services.receipt_service import get_receipt as _receipt
+from sanvidhi_pos.utils.permissions import (
+	AUDITOR,
+	MANAGE_ROLES,
+	VIEW_ROLES,
+	has_any_role,
+	require_roles,
+	require_transaction_access,
+)
+from sanvidhi_pos.utils.validators import clean_text
+
+TXN = "Sanvidhi POS Transaction"
+STATUSES = ("Draft", "Pending", "Processing", "Completed", "Partially Completed", "Failed", "Cancelled", "Return Pending")
+
+
+def _txn(name: str):
+	txn = frappe.get_doc(TXN, name)
+	require_transaction_access(txn, write=False)
+	return txn
+
+
+@frappe.whitelist(methods=["GET"])
+def search_transactions(query: str | None = None, status: str | None = None, from_date: str | None = None,
+	to_date: str | None = None, is_return=None, start=0, page_length=50) -> dict:
+	require_roles(VIEW_ROLES)
+	filters = []
+	if not has_any_role(MANAGE_ROLES | {AUDITOR}):
+		filters.append(["cashier", "=", frappe.session.user])
+	if status:
+		if status not in STATUSES:
+			frappe.throw(_("Unknown status {0}.").format(status))
+		filters.append(["status", "=", status])
+	if from_date:
+		filters.append(["posting_datetime", ">=", from_date])
+	if to_date:
+		filters.append(["posting_datetime", "<=", f"{to_date} 23:59:59"])
+	if is_return not in (None, ""):
+		filters.append(["is_return", "=", as_int(is_return)])
+	q = clean_text(query, 100)
+	or_filters = [["name", "like", f"%{q}%"], ["customer_name", "like", f"%{q}%"],
+		["invoice_references", "like", f"%{q}%"], ["sites_involved", "like", f"%{q}%"]] if q else None
+	page_length = min(max(as_int(page_length, 50), 1), 200)
+	rows = frappe.get_all(TXN, filters=filters, or_filters=or_filters,
+		fields=["name", "status", "is_return", "return_against", "customer_name", "posting_datetime", "cashier", "invoice_total",
+			"currency", "estimated_total", "sites_involved", "invoice_references", "payment_status", "return_status"],
+		order_by="creation desc", limit_start=max(as_int(start), 0), limit_page_length=page_length + 1)
+	return {"rows": rows[:page_length], "has_more": len(rows) > page_length}
+
+
+@frappe.whitelist(methods=["GET"])
+def get_transaction(transaction: str) -> dict:
+	txn = _txn(transaction)
+	data = {
+		"doc": {k: txn.get(k) for k in ("name", "status", "is_return", "return_against", "pos_profile", "terminal", "cashier",
+			"customer", "customer_name", "posting_datetime", "payment_status", "return_status", "invoice_total", "currency",
+			"estimated_total", "total_qty", "invoice_references", "last_error", "prepared_on", "confirmed_on", "completed_on")},
+		"items": [{k: r.get(k) for k in ("name", "site_connection", "item_code", "item_name", "qty", "uom", "discount_percentage",
+			"estimated_rate", "remote_rate", "remote_amount", "returned_qty", "invoice_batch")} for r in txn.items],
+		"payments": [{k: p.get(k) for k in ("mode_of_payment", "amount", "reference_no", "intended_site", "status", "recorded_on")} for p in txn.payments],
+		"status": checkout_service.status_payload(txn),
+		"returns": frappe.get_all(TXN, filters={"return_against": txn.name, "is_return": 1},
+			fields=["name", "status", "posting_datetime", "invoice_references"], order_by="creation asc"),
+		"can_retry": has_any_role(MANAGE_ROLES) and txn.status in ("Partially Completed", "Failed"),
+		"can_return": has_any_role(MANAGE_ROLES) and not txn.is_return and txn.status in ("Completed", "Partially Completed"),
+	}
+	if has_any_role(MANAGE_ROLES | {AUDITOR}):
+		data["log"] = frappe.get_all("Sanvidhi Operation Log", filters={"transaction_ref": txn.name},
+			fields=["creation", "operation", "status", "site_connection", "http_status", "duration_ms", "message"],
+			order_by="creation asc", limit=200)
+	return data
+
+
+@frappe.whitelist(methods=["GET"])
+def get_receipt(transaction: str) -> dict:
+	return _receipt(_txn(transaction))
+
+
+@frappe.whitelist(methods=["POST"])
+def retry_failed(transaction: str) -> dict:
+	"""Retry only the failed site operations, with their original idempotency keys."""
+	require_roles(MANAGE_ROLES)
+	with remote_errors():
+		return retry_service.retry_transaction(transaction)
+
+
+@frappe.whitelist(methods=["GET"])
+def recovery_queue() -> dict:
+	"""Batches needing attention and transactions not fully completed."""
+	require_roles(MANAGE_ROLES | {AUDITOR})
+	batches = frappe.get_all("Sanvidhi Invoice Batch", filters={"status": ["in", ["Failed", "Submitting"]]},
+		fields=["name", "transaction", "site_connection", "batch_type", "status", "error_type", "last_error", "attempts",
+			"max_attempts", "next_retry_on", "last_attempt_on", "remote_invoice", "grand_total", "currency"],
+		order_by="modified desc", limit=200)
+	txns = frappe.get_all(TXN, filters={"status": ["in", ["Partially Completed", "Failed", "Processing"]]},
+		fields=["name", "status", "customer_name", "posting_datetime", "invoice_references", "last_error", "is_return"],
+		order_by="modified desc", limit=200)
+	return {"batches": batches, "transactions": txns, "can_retry": has_any_role(MANAGE_ROLES)}

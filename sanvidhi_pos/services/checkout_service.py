@@ -1,0 +1,378 @@
+# Copyright (c) 2026, AGRI SMART FARM SOLUTIONS LLP and contributors
+# For license information, please see license.txt
+
+"""Unified checkout across business sites.
+
+    Draft ──prepare──▶ Pending ──confirm──▶ Processing ──▶ Completed | Partially Completed | Failed
+      ▲                   │                                     │
+      └──back_to_cart─────┘                                     └──retry (failed batches only)
+
+prepare  For each site in the cart: create a draft Sales Invoice there. The site prices it, applies
+         its pricing rules, taxes and GST, and validates it. We read its figures back and check stock.
+confirm  The cashier accepts exactly the preview they saw (matched by hash). Duplicate clicks are
+         answered with the current state. Submission runs in a background job.
+process  Each batch is submitted on its own site after reconciliation (see invoice_service).
+finalize Status is derived from the batches; nothing is called successful until every batch is.
+"""
+
+from collections import OrderedDict
+
+import frappe
+from frappe import _
+from frappe.utils import add_to_date, flt, get_datetime, now_datetime
+
+from sanvidhi_pos.integrations.erpnext_site_client import SiteClient
+from sanvidhi_pos.integrations.site_registry import get_connection, site_names_map
+from sanvidhi_pos.services import invoice_service
+from sanvidhi_pos.services.customer_service import resolve_remote_customer
+from sanvidhi_pos.services.product_service import live_stock
+from sanvidhi_pos.utils.audit import log_operation
+from sanvidhi_pos.utils.db import commit
+from sanvidhi_pos.utils.exceptions import InvalidStateError, RemoteSiteError, SanvidhiPOSError
+from sanvidhi_pos.utils.idempotency import preview_hash
+from sanvidhi_pos.utils.permissions import require_transaction_access
+
+TXN = "Sanvidhi POS Transaction"
+BATCH = invoice_service.BATCH
+PREPARABLE = {"Sale": ("Draft", "Pending"), "Return": ("Return Pending", "Pending")}
+CART_STATUS = {"Sale": "Draft", "Return": "Return Pending"}
+
+
+def _kind(txn) -> str:
+	return "Return" if txn.is_return else "Sale"
+
+
+def _lock_txn(name: str):
+	frappe.db.get_value(TXN, name, "name", for_update=True)
+	return frappe.get_doc(TXN, name)
+
+
+def _expiry_minutes() -> int:
+	return max(int(frappe.get_cached_doc("Sanvidhi POS Settings").draft_expiry_minutes or 30), 1)
+
+
+# ------------------------------------------------------------------------------------ prepare
+
+
+def prepare(transaction: str) -> dict:
+	txn = _lock_txn(transaction)
+	require_transaction_access(txn, write=True)
+	kind = _kind(txn)
+	if txn.status not in PREPARABLE[kind]:
+		raise InvalidStateError(_("Transaction {0} is {1}; it cannot be prepared for checkout.").format(txn.name, txn.status))
+	if not txn.items:
+		raise SanvidhiPOSError(_("The cart is empty."))
+
+	groups: "OrderedDict[str, list]" = OrderedDict()
+	for row in txn.items:
+		groups.setdefault(row.site_connection, []).append(row)
+
+	# Sites no longer in the cart: remove their drafts.
+	for batch in invoice_service.batches_of(txn.name):
+		if batch.site_connection not in groups and batch.status != "Submitted":
+			invoice_service.discard_batch(batch.name)
+
+	for site, rows in groups.items():
+		_prepare_site(txn, site, rows, kind)
+
+	batches = invoice_service.batches_of(txn.name)
+	ready = bool(batches) and all(b.status == "Draft Created" for b in batches) and len(batches) == len(groups)
+	txn.status = "Pending"
+	txn.prepared_on = now_datetime()
+	txn.preview_hash = preview_hash([b.as_dict() for b in batches]) if ready else None
+	txn.last_error = None if ready else _("One or more business sites could not prepare an invoice.")
+	txn.flags.ignore_permissions = True
+	txn.save()
+	commit()
+	return build_preview(txn)
+
+
+def _prepare_site(txn, site: str, rows: list, kind: str) -> None:
+	batch = None
+	try:
+		conn = get_connection(site, purpose="invoice")
+		original = _original_batch(txn, site) if kind == "Return" else None
+		batch = invoice_service.get_or_create_batch(
+			txn, conn, kind, return_against_invoice=original.remote_invoice if original else None)
+		if batch.status == "Submitted":
+			raise InvalidStateError(_("{0} is already invoiced for this transaction.").format(conn.site_name))
+		client = SiteClient(conn, transaction=txn.name, batch=batch.name)
+
+		if kind == "Sale":
+			batch.remote_customer = resolve_remote_customer(txn.customer, conn)
+			_check_stock(client, conn, rows)
+		else:
+			batch.remote_customer = original.remote_customer
+
+		invoice_service.delete_remote_drafts(client, conn, batch)
+		doc = invoice_service.create_draft_for_batch(client, conn, batch, txn)
+		invoice_service.apply_remote_doc(batch, doc, txn)
+		batch.status = "Draft Created"
+		batch.draft_created_on = now_datetime()
+		batch.confirmed_grand_total = None
+		batch.error_type = None
+		batch.last_error = None
+	except (RemoteSiteError, SanvidhiPOSError) as e:
+		if batch is None:
+			# No batch yet (site unavailable, missing original...): record the error on a fresh one
+			# only if the site exists, so the preview can show it.
+			if frappe.db.exists("Sanvidhi Site Connection", site):
+				conn = frappe.get_doc("Sanvidhi Site Connection", site)
+				original = _original_batch(txn, site, required=False) if kind == "Return" else None
+				batch = invoice_service.get_or_create_batch(
+					txn, conn, kind, return_against_invoice=original.remote_invoice if original else None)
+			else:
+				raise
+		batch.status = "Pending"
+		batch.error_type = getattr(e, "error_type", "Validation")
+		batch.last_error = str(e)[:1000]
+		log_operation("Checkout Prepare", "Failed", site=site, transaction=txn.name, batch=batch.name, message=str(e))
+	finally:
+		if batch is not None:
+			batch.save(ignore_permissions=True)
+			commit()
+
+
+def _original_batch(txn, site: str, required: bool = True):
+	name = invoice_service.batch_name(txn.return_against, site)
+	if frappe.db.exists(BATCH, name):
+		batch = frappe.get_doc(BATCH, name)
+		if batch.status == "Submitted" and batch.remote_invoice:
+			return batch
+	if required:
+		raise SanvidhiPOSError(_("The original sale has no submitted invoice on {0} to return against.").format(site))
+	return None
+
+
+def _check_stock(client, conn, rows) -> None:
+	if not conn.update_stock:
+		return
+	stock_items = {r.item_code for r in rows if frappe.db.get_value("Sanvidhi Product Cache", r.product, "is_stock_item")}
+	if not stock_items:
+		return
+	available = live_stock(conn, sorted(stock_items), client=client)
+	needed: dict[str, float] = {}
+	for r in rows:
+		if r.item_code in stock_items:
+			needed[r.item_code] = needed.get(r.item_code, 0) + flt(r.qty) * flt(r.conversion_factor or 1)
+	short = [f"{code} (need {qty:g}, have {available.get(code, 0):g})" for code, qty in needed.items() if available.get(code, 0) < qty]
+	if short:
+		raise SanvidhiPOSError(_("Not enough stock in {0}: {1}").format(conn.default_warehouse, ", ".join(short)))
+
+
+def build_preview(txn) -> dict:
+	batches = invoice_service.batches_of(txn.name)
+	names = site_names_map({b.site_connection for b in batches} | {r.site_connection for r in txn.items})
+	sites = []
+	for b in batches:
+		rows = invoice_service.site_items(txn, b.site_connection)
+		sites.append({
+			"batch": b.name,
+			"site_connection": b.site_connection,
+			"site_name": names.get(b.site_connection, b.site_connection),
+			"company": b.company,
+			"status": b.status,
+			"remote_invoice": b.remote_invoice,
+			"remote_customer": b.remote_customer,
+			"currency": b.currency,
+			"net_total": b.net_total,
+			"total_taxes": b.total_taxes,
+			"grand_total": b.grand_total,
+			"rounded_total": b.rounded_total,
+			"taxes": frappe.parse_json(b.taxes_json or "[]"),
+			"error": b.last_error if b.status != "Draft Created" else None,
+			"items": [{"item_code": r.item_code, "item_name": r.item_name, "qty": r.qty, "uom": r.uom,
+				"discount_percentage": r.discount_percentage, "rate": r.remote_rate, "amount": r.remote_amount} for r in rows],
+		})
+	totals: dict[str, float] = {}
+	for s in sites:
+		if s["status"] == "Draft Created" and s["currency"]:
+			totals[s["currency"]] = totals.get(s["currency"], 0) + flt(s["rounded_total"] or s["grand_total"])
+	expires_at = add_to_date(get_datetime(txn.prepared_on), minutes=_expiry_minutes()) if txn.prepared_on else None
+	return {
+		"transaction": txn.name,
+		"status": txn.status,
+		"is_return": txn.is_return,
+		"customer": txn.customer,
+		"customer_name": txn.customer_name,
+		"ready": bool(txn.preview_hash),
+		"preview_hash": txn.preview_hash,
+		"expires_at": expires_at,
+		"sites": sites,
+		"totals_by_currency": totals,
+	}
+
+
+# ------------------------------------------------------------------------------------ confirm
+
+
+def confirm(transaction: str, preview_hash_value: str, request_id: str | None = None) -> dict:
+	txn = _lock_txn(transaction)
+	require_transaction_access(txn, write=True)
+
+	if request_id and txn.confirm_request_id == request_id and txn.status != "Pending":
+		return status_payload(txn)  # the same click arriving twice
+	if txn.status != "Pending":
+		raise InvalidStateError(_("Transaction {0} is {1}; only a prepared checkout can be confirmed.").format(txn.name, txn.status))
+	if not txn.preview_hash or preview_hash_value != txn.preview_hash:
+		raise InvalidStateError(_("The checkout changed since it was reviewed. Review it again."))
+	if txn.prepared_on and get_datetime(txn.prepared_on) < add_to_date(now_datetime(), minutes=-_expiry_minutes()):
+		raise InvalidStateError(_("The preview expired. Review the checkout again."))
+
+	batches = invoice_service.batches_of(txn.name)
+	if not batches or any(b.status != "Draft Created" for b in batches):
+		raise InvalidStateError(_("Every business site must have a prepared invoice before confirming."))
+	for b in batches:
+		b.confirmed_grand_total = b.grand_total
+		b.save(ignore_permissions=True)
+
+	txn.status = "Processing"
+	txn.confirmed_on = now_datetime()
+	txn.confirm_request_id = request_id
+	txn.flags.ignore_permissions = True
+	txn.save()
+	log_operation("Checkout Confirmed", "Info", transaction=txn.name, message=", ".join(f"{b.site_connection}={b.grand_total}" for b in batches))
+	commit()
+	enqueue_processing(txn.name)
+	return status_payload(frappe.get_doc(TXN, txn.name))
+
+
+def enqueue_processing(transaction: str) -> None:
+	if frappe.in_test or frappe.flags.sanvidhi_pos_sync:
+		process(transaction)
+		return
+	frappe.enqueue(
+		"sanvidhi_pos.services.checkout_service.process",
+		queue="short",
+		timeout=900,
+		job_id=f"sanvidhi_pos::process::{transaction}",
+		deduplicate=True,
+		enqueue_after_commit=True,
+		transaction=transaction,
+	)
+
+
+# ------------------------------------------------------------------------------------ process
+
+
+def process(transaction: str) -> None:
+	for batch in invoice_service.batches_of(transaction):
+		if batch.status not in ("Submitted", "Discarded"):
+			invoice_service.submit_batch(batch.name)
+	finalize(transaction)
+
+
+def finalize(transaction: str) -> None:
+	txn = _lock_txn(transaction)
+	batches = invoice_service.batches_of(txn.name)
+	submitted = [b for b in batches if b.status == "Submitted"]
+	failed = [b for b in batches if b.status == "Failed"]
+	in_flight = [b for b in batches if b.status in ("Submitting", "Draft Created", "Pending")]
+
+	if batches and len(submitted) == len(batches):
+		txn.status = "Completed"
+		txn.completed_on = txn.completed_on or now_datetime()
+		txn.last_error = None
+	elif submitted and not in_flight:
+		txn.status = "Partially Completed"
+	elif failed and not in_flight:
+		txn.status = "Failed"
+	if failed:
+		txn.last_error = "; ".join(f"{b.site_connection}: {b.last_error}" for b in failed)[:1000]
+
+	txn.invoice_references = ", ".join(f"{b.site_connection}: {b.remote_invoice}" for b in submitted) or None
+	currencies = {b.currency for b in submitted}
+	if len(currencies) == 1:
+		txn.currency = currencies.pop()
+		txn.invoice_total = sum(flt(b.rounded_total or b.grand_total) for b in submitted)
+	else:
+		txn.invoice_total = None
+		txn.currency = None
+	txn.flags.ignore_permissions = True
+	txn.save()
+
+	if txn.is_return and submitted:
+		from sanvidhi_pos.services.return_service import update_original_returns
+
+		update_original_returns(txn.return_against)
+	log_operation("Checkout Finalised", "Info", transaction=txn.name, message=f"{txn.status}: {txn.invoice_references or '-'}")
+	commit()
+	frappe.publish_realtime("sanvidhi_pos_transaction", {"name": txn.name, "status": txn.status}, user=txn.cashier, after_commit=True)
+
+
+def status_payload(txn) -> dict:
+	batches = invoice_service.batches_of(txn.name)
+	names = site_names_map({b.site_connection for b in batches})
+	return {
+		"transaction": txn.name,
+		"status": txn.status,
+		"is_return": txn.is_return,
+		"invoice_references": txn.invoice_references,
+		"invoice_total": txn.invoice_total,
+		"currency": txn.currency,
+		"last_error": txn.last_error,
+		"batches": [{
+			"batch": b.name,
+			"site_connection": b.site_connection,
+			"site_name": names.get(b.site_connection, b.site_connection),
+			"status": b.status,
+			"remote_invoice": b.remote_invoice,
+			"grand_total": b.grand_total,
+			"rounded_total": b.rounded_total,
+			"currency": b.currency,
+			"error_type": b.error_type,
+			"last_error": b.last_error,
+			"attempts": b.attempts,
+		} for b in batches],
+	}
+
+
+# ------------------------------------------------------------------------------------ back out
+
+
+def back_to_cart(transaction: str) -> dict:
+	"""Leave the preview: delete the remote drafts, keep the cart."""
+	txn = _lock_txn(transaction)
+	require_transaction_access(txn, write=True)
+	if txn.status != "Pending":
+		raise InvalidStateError(_("Only a checkout under review can go back to the cart."))
+	_discard_all(txn)
+	txn.status = CART_STATUS[_kind(txn)]
+	txn.preview_hash = None
+	txn.prepared_on = None
+	txn.flags.ignore_permissions = True
+	txn.save()
+	commit()
+	return status_payload(txn)
+
+
+def cancel(transaction: str) -> dict:
+	"""Cancel a transaction that has no submitted invoice. Submitted invoices need a return."""
+	txn = _lock_txn(transaction)
+	require_transaction_access(txn, write=True)
+	if txn.status not in ("Draft", "Pending", "Failed", "Return Pending"):
+		raise InvalidStateError(_("A {0} transaction cannot be cancelled. Use a return for invoiced items.").format(txn.status))
+	if any(b.status == "Submitted" for b in invoice_service.batches_of(txn.name)):
+		raise InvalidStateError(_("Part of this transaction is already invoiced. Use a return instead."))
+	_discard_all(txn)
+	txn.status = "Cancelled"
+	txn.preview_hash = None
+	txn.flags.ignore_permissions = True
+	txn.save()
+	log_operation("Transaction Cancelled", "Info", transaction=txn.name)
+	commit()
+	return status_payload(txn)
+
+
+def _discard_all(txn) -> None:
+	errors = []
+	for batch in invoice_service.batches_of(txn.name):
+		if batch.status == "Submitted":
+			continue
+		try:
+			invoice_service.discard_batch(batch.name)
+		except (RemoteSiteError, InvalidStateError) as e:
+			errors.append(f"{batch.site_connection}: {e}")
+	if errors:
+		commit()
+		raise InvalidStateError(_("Could not remove every draft invoice: {0}").format("; ".join(errors)))
