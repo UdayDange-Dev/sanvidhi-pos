@@ -1,0 +1,35 @@
+{
+ "content": null,
+ "creation": "2026-12-14 00:06:26.089742",
+ "docstatus": 0,
+ "doctype": "Page",
+ "icon": "refresh-cw",
+ "idx": 0,
+ "modified": "2026-12-14 00:06:26.089742",
+ "modified_by": "Administrator",
+ "module": "Sanvidhi POS",
+ "name": "spos-recovery",
+ "owner": "Administrator",
+ "page_name": "spos-recovery",
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Sanvidhi POS Administrator"
+  },
+  {
+   "role": "Sanvidhi POS Manager"
+  },
+  {
+   "role": "Sanvidhi POS Auditor"
+  }
+ ],
+ "script": null,
+ "shared_page": 0,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "Invoice Recovery",
+ "type": ""
+}

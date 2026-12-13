@@ -1,6 +1,6 @@
 {
  "charts": [],
- "content": "[{\"id\": \"spHeader01\", \"type\": \"header\", \"data\": {\"text\": \"\\u003cspan class=\\\"h4\\\"\\u003e\\u003cb\\u003eSanvidhi POS\\u003c/b\\u003e\\u003c/span\\u003e\", \"col\": 12}}, {\"id\": \"spTagline1\", \"type\": \"paragraph\", \"data\": {\"text\": \"\\u003ci\\u003eOne Checkout. Multiple Businesses. One Experience.\\u003c/i\\u003e\", \"col\": 12}}, {\"id\": \"spWelcome1\", \"type\": \"paragraph\", \"data\": {\"text\": \"Welcome to Sanvidhi POS, the unified point of sale for multiple ERPNext sites. Open POS Home to get started.\", \"col\": 12}}, {\"id\": \"spShortc01\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Home\", \"col\": 4}}]",
+ "content": "[{\"id\": \"spHeader01\", \"type\": \"header\", \"data\": {\"text\": \"\\u003cspan class=\\\"h4\\\"\\u003e\\u003cb\\u003eSanvidhi POS\\u003c/b\\u003e\\u003c/span\\u003e\", \"col\": 12}}, {\"id\": \"spTagline1\", \"type\": \"paragraph\", \"data\": {\"text\": \"\\u003ci\\u003eOne Checkout. Multiple Businesses. One Experience.\\u003c/i\\u003e\", \"col\": 12}}, {\"id\": \"spShortc01\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Home\", \"col\": 3}}, {\"id\": \"spC00\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Terminal\", \"col\": 3}}, {\"id\": \"spC01\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Transactions\", \"col\": 3}}, {\"id\": \"spC02\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Returns\", \"col\": 3}}, {\"id\": \"spC03\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Invoice Recovery\", \"col\": 3}}, {\"id\": \"spC04\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Product Browser\", \"col\": 3}}, {\"id\": \"spC05\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Customers\", \"col\": 3}}, {\"id\": \"spAdmHead\", \"type\": \"header\", \"data\": {\"text\": \"\\u003cspan class=\\\"h4\\\"\\u003e\\u003cb\\u003eAdministration\\u003c/b\\u003e\\u003c/span\\u003e\", \"col\": 12}}, {\"id\": \"spA00\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"ERPNext Site Connections\", \"col\": 3}}, {\"id\": \"spA01\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Profiles\", \"col\": 3}}, {\"id\": \"spA02\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Terminals\", \"col\": 3}}, {\"id\": \"spA03\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Settings\", \"col\": 3}}, {\"id\": \"spA04\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Customer Mappings\", \"col\": 3}}, {\"id\": \"spA05\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Operation Log\", \"col\": 3}}]",
  "creation": "2026-12-13 23:20:44.235473",
  "custom_blocks": [],
  "docstatus": 0,
@@ -13,7 +13,7 @@
  "label": "Sanvidhi POS",
  "link_type": "DocType",
  "links": [],
- "modified": "2026-12-13 23:21:11.217617",
+ "modified": "2026-12-14 00:14:24.819383",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS",
@@ -26,10 +26,16 @@
    "role": "System Manager"
   },
   {
-   "role": "Sales Manager"
+   "role": "Sanvidhi POS Administrator"
   },
   {
-   "role": "Sales User"
+   "role": "Sanvidhi POS Manager"
+  },
+  {
+   "role": "Sanvidhi POS Cashier"
+  },
+  {
+   "role": "Sanvidhi POS Auditor"
   }
  ],
  "sequence_id": 0.0,
@@ -40,6 +46,90 @@
    "label": "POS Home",
    "link_to": "sanvidhi-pos-home",
    "type": "Page"
+  },
+  {
+   "color": "Green",
+   "doc_view": "",
+   "label": "POS Terminal",
+   "link_to": "spos-terminal",
+   "type": "Page"
+  },
+  {
+   "color": "Blue",
+   "doc_view": "",
+   "label": "Transactions",
+   "link_to": "spos-transactions",
+   "type": "Page"
+  },
+  {
+   "color": "Purple",
+   "doc_view": "",
+   "label": "Returns",
+   "link_to": "spos-returns",
+   "type": "Page"
+  },
+  {
+   "color": "Orange",
+   "doc_view": "",
+   "label": "Invoice Recovery",
+   "link_to": "spos-recovery",
+   "type": "Page"
+  },
+  {
+   "color": "Cyan",
+   "doc_view": "",
+   "label": "Product Browser",
+   "link_to": "spos-products",
+   "type": "Page"
+  },
+  {
+   "color": "Pink",
+   "doc_view": "",
+   "label": "Customers",
+   "link_to": "spos-customers",
+   "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "ERPNext Site Connections",
+   "link_to": "Sanvidhi Site Connection",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "POS Profiles",
+   "link_to": "Sanvidhi POS Profile",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "POS Terminals",
+   "link_to": "Sanvidhi POS Terminal",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "POS Settings",
+   "link_to": "Sanvidhi POS Settings",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "Customer Mappings",
+   "link_to": "Sanvidhi Customer Mapping",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "Operation Log",
+   "link_to": "Sanvidhi Operation Log",
+   "type": "DocType"
   }
  ],
  "standard": 1,

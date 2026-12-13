@@ -5,7 +5,7 @@
  "doctype": "Page",
  "icon": "shopping-cart",
  "idx": 0,
- "modified": "2026-12-13 23:22:04.439874",
+ "modified": "2026-12-14 00:06:25.732687",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "sanvidhi-pos-home",
@@ -16,10 +16,16 @@
    "role": "System Manager"
   },
   {
-   "role": "Sales Manager"
+   "role": "Sanvidhi POS Administrator"
   },
   {
-   "role": "Sales User"
+   "role": "Sanvidhi POS Manager"
+  },
+  {
+   "role": "Sanvidhi POS Cashier"
+  },
+  {
+   "role": "Sanvidhi POS Auditor"
   }
  ],
  "script": null,
