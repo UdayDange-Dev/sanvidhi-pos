@@ -1,0 +1,32 @@
+{
+ "content": null,
+ "creation": "2026-12-13 23:20:43.832244",
+ "docstatus": 0,
+ "doctype": "Page",
+ "icon": "shopping-cart",
+ "idx": 0,
+ "modified": "2026-12-13 23:22:04.439874",
+ "modified_by": "Administrator",
+ "module": "Sanvidhi POS",
+ "name": "sanvidhi-pos-home",
+ "owner": "Administrator",
+ "page_name": "sanvidhi-pos-home",
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Sales Manager"
+  },
+  {
+   "role": "Sales User"
+  }
+ ],
+ "script": null,
+ "shared_page": 0,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "Sanvidhi POS Home",
+ "type": ""
+}

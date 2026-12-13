@@ -1,0 +1,48 @@
+{
+ "charts": [],
+ "content": "[{\"id\": \"spHeader01\", \"type\": \"header\", \"data\": {\"text\": \"\\u003cspan class=\\\"h4\\\"\\u003e\\u003cb\\u003eSanvidhi POS\\u003c/b\\u003e\\u003c/span\\u003e\", \"col\": 12}}, {\"id\": \"spTagline1\", \"type\": \"paragraph\", \"data\": {\"text\": \"\\u003ci\\u003eOne Checkout. Multiple Businesses. One Experience.\\u003c/i\\u003e\", \"col\": 12}}, {\"id\": \"spWelcome1\", \"type\": \"paragraph\", \"data\": {\"text\": \"Welcome to Sanvidhi POS, the unified point of sale for multiple ERPNext sites. Open POS Home to get started.\", \"col\": 12}}, {\"id\": \"spShortc01\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Home\", \"col\": 4}}]",
+ "creation": "2026-12-13 23:20:44.235473",
+ "custom_blocks": [],
+ "docstatus": 0,
+ "doctype": "Workspace",
+ "hide_custom": 0,
+ "icon": "shopping-cart",
+ "idx": 0,
+ "indicator_color": "green",
+ "is_hidden": 0,
+ "label": "Sanvidhi POS",
+ "link_type": "DocType",
+ "links": [],
+ "modified": "2026-12-13 23:21:11.217617",
+ "modified_by": "Administrator",
+ "module": "Sanvidhi POS",
+ "name": "Sanvidhi POS",
+ "number_cards": [],
+ "owner": "Administrator",
+ "public": 1,
+ "quick_lists": [],
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Sales Manager"
+  },
+  {
+   "role": "Sales User"
+  }
+ ],
+ "sequence_id": 0.0,
+ "shortcuts": [
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "POS Home",
+   "link_to": "sanvidhi-pos-home",
+   "type": "Page"
+  }
+ ],
+ "standard": 1,
+ "title": "Sanvidhi POS",
+ "type": "Workspace"
+}

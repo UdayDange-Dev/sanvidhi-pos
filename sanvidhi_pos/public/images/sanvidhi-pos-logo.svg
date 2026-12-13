@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Sanvidhi POS">
+  <rect width="64" height="64" rx="14" fill="#1F7A4D"/>
+  <path d="M14 18h5l5 22h20l4-15H22" fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="27" cy="48" r="3.5" fill="#FFFFFF"/>
+  <circle cx="41" cy="48" r="3.5" fill="#FFFFFF"/>
+</svg>

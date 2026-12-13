@@ -11,15 +11,15 @@ app_license = "mit"
 # required_apps = []
 
 # Each item in the list will be shown as an app in the apps page
-# add_to_apps_screen = [
-# 	{
-# 		"name": "sanvidhi_pos",
-# 		"logo": "/assets/sanvidhi_pos/logo.png",
-# 		"title": "Sanvidhi POS",
-# 		"route": "/sanvidhi_pos",
-# 		"has_permission": "sanvidhi_pos.api.permission.has_app_permission",
-# 	}
-# ]
+add_to_apps_screen = [
+	{
+		"name": "sanvidhi_pos",
+		"logo": "/assets/sanvidhi_pos/images/sanvidhi-pos-logo.svg",
+		"title": "Sanvidhi POS",
+		"route": "/desk/sanvidhi-pos",
+		"has_permission": "sanvidhi_pos.utils.permissions.has_app_permission",
+	}
+]
 
 # The dock, the rail down the left of the desk, is a document rather than a hook. Author it in
 # Manage Dock on a developer-mode site and press Export to App, and it is written to
