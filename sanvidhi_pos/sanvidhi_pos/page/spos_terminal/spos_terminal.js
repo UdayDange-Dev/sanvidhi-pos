@@ -12,7 +12,7 @@ frappe.pages["spos-terminal"].on_page_load = function (wrapper) {
 	frappe.breadcrumbs.add("Sanvidhi POS");
 	frappe.require(
 		["/assets/sanvidhi_pos/js/sanvidhi_pos/common.js", "/assets/sanvidhi_pos/css/sanvidhi_pos.css"],
-		() => (wrapper.terminal = new SposTerminal(page, wrapper))
+		() => frappe.require("/assets/sanvidhi_pos/js/sanvidhi_pos/counter.js", () => (wrapper.terminal = new SposTerminal(page, wrapper)))
 	);
 };
 
@@ -44,6 +44,12 @@ class SposTerminal {
 		const S = this.S;
 		this.page.set_secondary_action(__("Held Carts"), () => this.show_held());
 		this.page.add_menu_item(__("Switch POS Profile"), () => this.choose_profile(true));
+		this.page.add_menu_item(__("Switch Terminal"), () => this.choose_terminal(true));
+		this.page.add_menu_item(__("Open Counter"), () => this.open_counter());
+		this.page.add_menu_item(__("Cash In"), () => this.cash_movement("Cash In"));
+		this.page.add_menu_item(__("Cash Out"), () => this.cash_movement("Cash Out"));
+		this.page.add_menu_item(__("Close Counter"), () => this.close_counter());
+		this.page.add_menu_item(__("Counter Details"), () => this.counter_details());
 		this.page.add_menu_item(__("Refresh prices and stock in cart"), () => this.refresh_cart_prices());
 		this.page.add_menu_item(__("Keyboard shortcuts"), () => this.show_shortcuts());
 		S.nav_buttons(this.page, "spos-terminal");
@@ -70,6 +76,7 @@ class SposTerminal {
 							<h5 style="margin:0">${__("Cart")} <span class="spos-muted spos-cart-ref"></span></h5>
 							<span class="spos-muted spos-profile-name"></span>
 						</div>
+						<div class="spos-counter-bar"></div>
 						<div class="spos-customer">
 							${frappe.utils.icon("users", "sm")}
 							<div class="spos-cust-name">${__("Walk-in customer")}</div>
@@ -131,6 +138,11 @@ class SposTerminal {
 		this.$body.find(".spos-clear-btn").on("click", () => this.clear_cart(true));
 		this.$body.find(".spos-hold-btn").on("click", () => this.hold());
 		this.$body.find(".spos-checkout-btn").on("click", () => this.checkout());
+		this.$body.find(".spos-counter-bar").on("click", "[data-counter]", (e) => {
+			const action = $(e.currentTarget).attr("data-counter");
+			({ open: () => this.open_counter(), in: () => this.cash_movement("Cash In"), out: () => this.cash_movement("Cash Out"),
+				close: () => this.close_counter(), details: () => this.counter_details(), terminal: () => this.choose_terminal(true) })[action]();
+		});
 
 		this.$lines.on("click", ".spos-inc", (e) => this.change_qty(this.line_idx(e), +1));
 		this.$lines.on("click", ".spos-dec", (e) => this.change_qty(this.line_idx(e), -1));
@@ -202,6 +214,7 @@ class SposTerminal {
 			this.$products.html(this.S.empty_state(__("No enabled business sites in POS profile {0}.", [this.profile.name]), "alert-triangle"));
 			return;
 		}
+		await this.pick_terminal();
 		this.load_groups();
 		this.load_products(true);
 		const saved = localStorage.getItem(this.storage_key());
@@ -223,6 +236,7 @@ class SposTerminal {
 			primary_action: ({ profile }) => {
 				d.hide();
 				this.reset_cart();
+				this.terminal = null;
 				this.load_context(profile);
 			},
 		});
@@ -610,7 +624,7 @@ class SposTerminal {
 		d.fields_dict.list.$wrapper.html(
 			rows.length
 				? `<table class="spos-table"><thead><tr><th>${__("Cart")}</th><th>${__("Customer")}</th><th>${__("Businesses")}</th><th class="text-right">${__("Items")}</th><th class="text-right">${__("Estimate")}</th><th></th></tr></thead><tbody>
-				${rows.map((r) => `<tr><td>${S.esc(r.name)}<div class="spos-muted">${S.esc(comment_when(r.modified))}</div></td><td>${S.esc(r.customer_name || __("Walk-in"))}</td>
+				${rows.map((r) => `<tr><td>${S.esc(r.name)}<div class="spos-muted">${S.when(r.modified)}</div></td><td>${S.esc(r.customer_name || __("Walk-in"))}</td>
 					<td>${S.esc(r.sites_involved)}</td><td class="text-right">${S.esc(r.total_qty)}</td><td class="text-right">${S.money(r.estimated_total)}</td>
 					<td class="text-right"><button class="btn btn-xs btn-primary spos-resume" data-name="${S.esc(r.name)}">${__("Resume")}</button></td></tr>`).join("")}
 				</tbody></table>`
@@ -774,6 +788,7 @@ class SposTerminal {
 
 	async checkout() {
 		if (!this.lines.length || this.busy) return;
+		if (!(await this.ensure_counter())) return;
 		this.busy = true;
 		try {
 			await this.save();
@@ -926,30 +941,150 @@ class SposTerminal {
 		d.show();
 	}
 
-	record_payment(txn, status) {
-		const S = this.S;
-		const d = new frappe.ui.Dialog({
-			title: __("Record payment"),
-			fields: [
-				{ fieldtype: "HTML", fieldname: "note" },
-				{
-					fieldtype: "Table", fieldname: "payments", label: __("Payments"), in_place_edit: true,
-					data: [{ mode_of_payment: (this.ctx.modes_of_payment || [])[0], amount: status.invoice_total }],
-					fields: [
-						{ fieldtype: "Select", fieldname: "mode_of_payment", label: __("Mode"), options: (this.ctx.modes_of_payment || []).join("\n"), in_list_view: 1, reqd: 1 },
-						{ fieldtype: "Currency", fieldname: "amount", label: __("Amount"), in_list_view: 1, reqd: 1 },
-						{ fieldtype: "Data", fieldname: "reference_no", label: __("Reference"), in_list_view: 1 },
-					],
-				},
-			],
-			primary_action_label: __("Record"),
-			primary_action: async (v) => {
-				await S.call("checkout.record_payments", { transaction: txn, payments: JSON.stringify(v.payments || []) });
-				d.hide();
-				frappe.show_alert({ message: __("Payment recorded (not settled)."), indicator: "blue" });
-			},
+	async record_payment(txn, status) {
+		const r = await this.S.counter.payment_dialog({
+			transaction: txn,
+			is_return: false,
+			amount: status.invoice_total,
+			sites: (status.batches || []).filter((b) => b.status === "Submitted").map((b) => ({ site_connection: b.site_connection, site_name: b.site_name })),
 		});
-		d.fields_dict.note.$wrapper.html(`<div class="spos-note">${__("This records what the customer paid at the counter. It creates no payment entry on any business and does not settle money between businesses: that model is not yet approved.")}</div>`);
-		d.show();
+		if (r) this.load_counter();
+	}
+
+	// ------------------------------------------------------------------ cash counter
+
+	terminal_key() {
+		return `sanvidhi_pos:terminal:${frappe.session.user}:${this.profile ? this.profile.name : ""}`;
+	}
+
+	async pick_terminal() {
+		const terminals = this.profile.terminals || [];
+		const saved = localStorage.getItem(this.terminal_key());
+		this.terminal = terminals.find((t) => t.name === (this.terminal && this.terminal.name)) || terminals.find((t) => t.name === saved) || null;
+		if (!this.terminal && terminals.length === 1) this.terminal = terminals[0];
+		if (!this.terminal && terminals.length > 1) this.terminal = await this.choose_terminal(false);
+		this.profile.terminal = this.terminal ? this.terminal.name : null;
+		if (this.terminal) localStorage.setItem(this.terminal_key(), this.terminal.name);
+		await this.load_counter(true);
+	}
+
+	choose_terminal(allow_cancel) {
+		const terminals = this.profile.terminals || [];
+		if (!terminals.length) {
+			frappe.msgprint(__("POS Profile {0} has no terminal. A manager can add one under POS Terminals.", [this.profile.name]));
+			return Promise.resolve(null);
+		}
+		return new Promise((resolve) => {
+			const d = new frappe.ui.Dialog({
+				title: __("Select POS Terminal"),
+				fields: [{ fieldtype: "Select", fieldname: "terminal", label: __("Terminal"), reqd: 1,
+					options: terminals.map((t) => ({ value: t.name, label: t.terminal_name + (t.location ? ` · ${t.location}` : "") })) }],
+				primary_action_label: __("Use Terminal"),
+				primary_action: async ({ terminal }) => {
+					const chosen = terminals.find((t) => t.name === terminal);
+					resolve(chosen); // before hide(): onhide resolves with null
+					d.hide();
+					if (allow_cancel) {
+						this.terminal = chosen;
+						this.profile.terminal = chosen.name;
+						localStorage.setItem(this.terminal_key(), chosen.name);
+						await this.load_counter(true);
+					}
+				},
+			});
+			if (!allow_cancel) d.$wrapper.find(".modal-header .btn-modal-close").hide();
+			d.onhide = () => resolve(null);
+			d.show();
+		});
+	}
+
+	async load_counter(prompt) {
+		const S = this.S;
+		const $bar = this.$body.find(".spos-counter-bar");
+		this.counter = null;
+		if (!this.terminal) {
+			$bar.html(this.profile.require_counter_session
+				? `<span class="spos-error-text">${__("This profile needs a terminal with an open counter. No terminal is set up.")}</span>`
+				: `<span class="spos-muted">${__("No terminal selected · cash is not tracked in a drawer")}</span>`);
+			return;
+		}
+		try {
+			this.counter = await S.get("counters.get_terminal_session", { terminal: this.terminal.name });
+		} catch (e) {
+			$bar.html(`<span class="spos-error-text">${__("Counter status unavailable.")}</span>`);
+			return;
+		}
+		this.render_counter();
+		if (prompt && this.counter.requires_session && !this.counter.session) this.open_counter();
+	}
+
+	render_counter() {
+		const S = this.S;
+		const c = this.counter;
+		const name = S.esc(this.terminal.terminal_name);
+		const $bar = this.$body.find(".spos-counter-bar");
+		if (!c.session) {
+			$bar.html(`${frappe.utils.icon("lock", "sm")} <span class="spos-counter-label"><a data-counter="terminal">${name}</a></span>
+				${c.requires_session ? S.indicator("Closed") : `<span class="spos-muted">${__("No session (optional)")}</span>`}
+				<button class="btn btn-primary" data-counter="open">${__("Open Counter")}</button>`);
+			return;
+		}
+		const sum = c.session.summary;
+		$bar.html(`${frappe.utils.icon("wallet", "sm")} <span class="spos-counter-label"><a data-counter="terminal">${name}</a></span> ${S.indicator("Open")}
+			<span class="spos-muted">${__("Expected cash")}: <b>${S.money(sum.expected_cash, sum.currency)}</b></span>
+			<span style="margin-left:auto"></span>
+			<button class="btn btn-default" data-counter="in">${__("Cash In")}</button>
+			<button class="btn btn-default" data-counter="out">${__("Cash Out")}</button>
+			<button class="btn btn-default" data-counter="details">${__("Details")}</button>
+			<button class="btn btn-default" data-counter="close">${__("Close")}</button>`);
+	}
+
+	async ensure_counter() {
+		if (!this.terminal) {
+			if (this.profile && this.profile.require_counter_session) {
+				frappe.msgprint(__("Select a terminal and open the counter before checking out."));
+				return false;
+			}
+			return true;
+		}
+		if (!this.counter) await this.load_counter(false);
+		if (this.counter && this.counter.requires_session && !this.counter.session) {
+			await this.open_counter();
+			return !!(this.counter && this.counter.session);
+		}
+		return true;
+	}
+
+	async open_counter() {
+		if (!this.terminal) return this.choose_terminal(true);
+		if (this.counter && this.counter.session) return frappe.show_alert({ message: __("The counter is already open."), indicator: "blue" });
+		if (this.counter && (this.counter.other_open_sessions || []).length && !this.counter.terminal.allow_multiple_sessions) {
+			return frappe.msgprint(__("{0} already has an open counter session ({1}). It must be closed first.", [this.S.esc(this.terminal.terminal_name),
+				this.counter.other_open_sessions.map((s) => `${this.S.esc(s.name)} · ${this.S.esc(s.cashier)}`).join(", ")]));
+		}
+		const r = await this.S.counter.open_dialog(this.terminal.name, this.terminal.terminal_name, (this.counter && this.counter.currency) || frappe.boot.sysdefaults.currency);
+		if (r) await this.load_counter(false);
+	}
+
+	async cash_movement(type) {
+		if (!this.counter || !this.counter.session) return frappe.msgprint(__("Open the counter first."));
+		const r = await this.S.counter.movement_dialog(this.counter.session, type);
+		if (r) await this.load_counter(false);
+	}
+
+	async close_counter() {
+		if (!this.counter || !this.counter.session) return frappe.msgprint(__("The counter is not open."));
+		await this.load_counter(false);
+		const name = this.counter.session && this.counter.session.session.name;
+		const r = name ? await this.S.counter.close_dialog(this.counter.session) : null;
+		if (r) {
+			await this.load_counter(false);
+			this.S.counter.show_session(name);
+		}
+	}
+
+	async counter_details() {
+		if (!this.counter || !this.counter.session) return frappe.msgprint(__("The counter is not open."));
+		this.S.counter.show_session(this.counter.session.session.name, () => this.load_counter(false));
 	}
 }

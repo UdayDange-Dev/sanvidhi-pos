@@ -7,6 +7,7 @@ import frappe
 from frappe import _
 
 from sanvidhi_pos.integrations.site_registry import SAFE_FIELDS, get_enabled_sites
+from sanvidhi_pos.services.counter_service import cash_modes
 from sanvidhi_pos.services.dashboard_service import get_dashboard as _dashboard
 from sanvidhi_pos.utils.permissions import (
 	MANAGE_ROLES,
@@ -37,6 +38,7 @@ def get_pos_context(pos_profile: str | None = None, terminal: str | None = None)
 		"profiles": profiles,
 		"is_manager": is_manager(),
 		"modes_of_payment": frappe.get_all("Mode of Payment", filters={"enabled": 1}, pluck="name", order_by="name asc"),
+		"cash_modes": cash_modes(),
 		"expiry_minutes": frappe.get_cached_doc("Sanvidhi POS Settings").draft_expiry_minutes,
 		"profile": None,
 	}
@@ -50,11 +52,12 @@ def get_pos_context(pos_profile: str | None = None, terminal: str | None = None)
 		"allow_discount": profile.allow_discount,
 		"max_discount_percentage": profile.max_discount_percentage,
 		"allow_returns": profile.allow_returns,
+		"require_counter_session": profile.require_counter_session,
 		"default_customer": profile.default_customer,
 		"default_customer_name": frappe.db.get_value("Customer", profile.default_customer, "customer_name") if profile.default_customer else None,
 		"sites": get_enabled_sites(site_names),
 		"terminals": frappe.get_all("Sanvidhi POS Terminal", filters={"pos_profile": profile.name, "enabled": 1},
-			fields=["name", "terminal_name", "location"]),
+			fields=["name", "terminal_name", "location", "require_counter_session"], order_by="terminal_name asc"),
 		"terminal": terminal,
 	}
 	return context

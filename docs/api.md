@@ -61,7 +61,7 @@ System Manager · **VIEW** = SELL + Auditor.
 | `back_to_cart(transaction)` | POST | SELL + owner | Leave the preview; remote drafts are deleted. |
 | `cancel_transaction(transaction)` | POST | SELL + owner | Cancel a Draft/Pending transaction (deletes remote drafts). Submitted invoices are never cancelled. |
 | `get_status(transaction)` | GET | VIEW + access | Status of the transaction and every batch. |
-| `record_payments(transaction, payments)` | POST | SELL + owner | Record received payments (`[{mode_of_payment, amount, reference_no?}]`). Not settled, not sent anywhere. |
+| `record_payments(transaction, payments)` | POST | SELL + owner | Record received payments (`[{mode_of_payment, amount, reference_no?, intended_site?}]`), or refunds on a completed return (capped at the credit-note total). Cash rows are tied to the open counter session. Not settled, not sent anywhere. |
 
 ## `api.transactions`
 
@@ -80,6 +80,12 @@ System Manager · **VIEW** = SELL + Auditor.
 | `find_sales(query?)` | GET | MANAGE | Completed / partially completed sales. |
 | `get_returnable(transaction)` | GET | MANAGE | Lines with sold, returned and still-returnable quantities, and their original invoice. |
 | `create_return(transaction, lines)` | POST | MANAGE | Create a return transaction (`lines: [{original_item, qty}]`); then use `prepare_checkout` / `confirm_checkout` on it. |
+
+## `api.counters`
+
+Cash drawer sessions. Full table in [cash-counter.md](cash-counter.md#api-sanvidhi_posapicounters):
+`get_terminal_session`, `payment_modes`, `counter_overview`, `get_session` (GET); `open_counter`,
+`record_cash_movement`, `close_counter`, `review_session` (POST).
 
 ## Realtime
 

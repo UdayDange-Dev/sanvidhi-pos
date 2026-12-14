@@ -1,6 +1,6 @@
 {
  "charts": [],
- "content": "[{\"id\": \"spHeader01\", \"type\": \"header\", \"data\": {\"text\": \"\\u003cspan class=\\\"h4\\\"\\u003e\\u003cb\\u003eSanvidhi POS\\u003c/b\\u003e\\u003c/span\\u003e\", \"col\": 12}}, {\"id\": \"spTagline1\", \"type\": \"paragraph\", \"data\": {\"text\": \"\\u003ci\\u003eOne Checkout. Multiple Businesses. One Experience.\\u003c/i\\u003e\", \"col\": 12}}, {\"id\": \"spShortc01\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Home\", \"col\": 3}}, {\"id\": \"spC00\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Terminal\", \"col\": 3}}, {\"id\": \"spC01\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Transactions\", \"col\": 3}}, {\"id\": \"spC02\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Returns\", \"col\": 3}}, {\"id\": \"spC03\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Invoice Recovery\", \"col\": 3}}, {\"id\": \"spC04\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Product Browser\", \"col\": 3}}, {\"id\": \"spC05\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Customers\", \"col\": 3}}, {\"id\": \"spAdmHead\", \"type\": \"header\", \"data\": {\"text\": \"\\u003cspan class=\\\"h4\\\"\\u003e\\u003cb\\u003eAdministration\\u003c/b\\u003e\\u003c/span\\u003e\", \"col\": 12}}, {\"id\": \"spA00\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"ERPNext Site Connections\", \"col\": 3}}, {\"id\": \"spA01\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Profiles\", \"col\": 3}}, {\"id\": \"spA02\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Terminals\", \"col\": 3}}, {\"id\": \"spA03\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Settings\", \"col\": 3}}, {\"id\": \"spA04\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Customer Mappings\", \"col\": 3}}, {\"id\": \"spA05\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Operation Log\", \"col\": 3}}]",
+ "content": "[{\"id\": \"spHeader01\", \"type\": \"header\", \"data\": {\"text\": \"\\u003cspan class=\\\"h4\\\"\\u003e\\u003cb\\u003eSanvidhi POS\\u003c/b\\u003e\\u003c/span\\u003e\", \"col\": 12}}, {\"id\": \"spTagline1\", \"type\": \"paragraph\", \"data\": {\"text\": \"\\u003ci\\u003eOne Checkout. Multiple Businesses. One Experience.\\u003c/i\\u003e\", \"col\": 12}}, {\"id\": \"spShortc01\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Home\", \"col\": 3}}, {\"id\": \"spC00\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Terminal\", \"col\": 3}}, {\"id\": \"spC01\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Counter Management\", \"col\": 3}}, {\"id\": \"spC02\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Transactions\", \"col\": 3}}, {\"id\": \"spC03\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Returns\", \"col\": 3}}, {\"id\": \"spC04\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Invoice Recovery\", \"col\": 3}}, {\"id\": \"spC05\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Product Browser\", \"col\": 3}}, {\"id\": \"spC06\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Customers\", \"col\": 3}}, {\"id\": \"spAdmHead\", \"type\": \"header\", \"data\": {\"text\": \"\\u003cspan class=\\\"h4\\\"\\u003e\\u003cb\\u003eAdministration\\u003c/b\\u003e\\u003c/span\\u003e\", \"col\": 12}}, {\"id\": \"spA00\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"ERPNext Site Connections\", \"col\": 3}}, {\"id\": \"spA01\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Profiles\", \"col\": 3}}, {\"id\": \"spA02\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Terminals\", \"col\": 3}}, {\"id\": \"spA03\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Settings\", \"col\": 3}}, {\"id\": \"spA04\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Customer Mappings\", \"col\": 3}}, {\"id\": \"spA05\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Counter Sessions\", \"col\": 3}}, {\"id\": \"spA06\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Cash Movements\", \"col\": 3}}, {\"id\": \"spA07\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Operation Log\", \"col\": 3}}]",
  "creation": "2026-12-13 23:20:44.235473",
  "custom_blocks": [],
  "docstatus": 0,
@@ -13,7 +13,7 @@
  "label": "Sanvidhi POS",
  "link_type": "DocType",
  "links": [],
- "modified": "2026-12-14 00:14:24.819383",
+ "modified": "2026-12-14 00:44:45.121209",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS",
@@ -52,6 +52,13 @@
    "doc_view": "",
    "label": "POS Terminal",
    "link_to": "spos-terminal",
+   "type": "Page"
+  },
+  {
+   "color": "Yellow",
+   "doc_view": "",
+   "label": "Counter Management",
+   "link_to": "spos-counters",
    "type": "Page"
   },
   {
@@ -122,6 +129,20 @@
    "doc_view": "List",
    "label": "Customer Mappings",
    "link_to": "Sanvidhi Customer Mapping",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "Counter Sessions",
+   "link_to": "Sanvidhi POS Counter Session",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "Cash Movements",
+   "link_to": "Sanvidhi POS Cash Movement",
    "type": "DocType"
   },
   {

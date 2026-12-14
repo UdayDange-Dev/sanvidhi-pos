@@ -78,6 +78,9 @@ replace or change them. Totals are grouped by currency; amounts in different cur
 Not settled — see [architecture.md §7](architecture.md). Invoices are created as ordinary (non-POS) Sales
 Invoices and stay outstanding on each business site. The cashier can **record** what was received
 (`record_payments`); this is stored as *Recorded (Not Settled)* and is never sent to a business site.
+Cash rows are tied to the open counter session and count towards the drawer; on a return, recorded payments
+are cash refunds. When the terminal requires a counter session, `prepare_checkout` and `confirm_checkout`
+refuse to start without one. See [cash-counter.md](cash-counter.md).
 
 ## Returns
 

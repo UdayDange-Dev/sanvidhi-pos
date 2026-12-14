@@ -16,6 +16,7 @@
   "posting_datetime",
   "pos_profile",
   "terminal",
+  "counter_session",
   "cashier",
   "cb_cust",
   "customer",
@@ -287,13 +288,21 @@
    "options": "Sanvidhi POS Transaction",
    "read_only": 1,
    "search_index": 1
+  },
+  {
+   "fieldname": "counter_session",
+   "fieldtype": "Link",
+   "label": "Counter Session",
+   "options": "Sanvidhi POS Counter Session",
+   "read_only": 1,
+   "search_index": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-14 00:02:26.798885",
+ "modified": "2026-12-14 00:40:04.470865",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS Transaction",

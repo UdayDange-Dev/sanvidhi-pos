@@ -45,6 +45,9 @@ accounting and payments.
 | Sanvidhi Invoice Batch | Transaction | The work for one business site inside one transaction: one remote Sales Invoice (or return), its idempotency key, status, remote totals and taxes, attempts. |
 | Sanvidhi Customer Mapping | Master | Local Customer ↔ customer on one business site. Never merged automatically. |
 | Sanvidhi Product Cache | Cache | Read-only copy of business-site items, prices and stock for fast search. Unique per (site, item code). |
+| Sanvidhi POS Counter Session | Transaction (submittable) | One drawer period of a terminal: opening float, live and frozen closing figures, variance, review. |
+| Sanvidhi POS Cash Movement | Transaction (submittable) | Cash In, Cash Out or signed Adjustment against a session. |
+| Sanvidhi Counter Session Business | Child | Cash sales and refunds per business site in a closed session. |
 | Sanvidhi Operation Log | Log | Audit trail of every remote call and state change. No secrets, no payloads. |
 
 Refinements to the originally proposed list:
@@ -115,6 +118,9 @@ Who collects money for which business, and how it is settled between companies, 
   transaction as `Recorded (Not Settled)` and are never sent to a business site.
 - No Payment Entry is created anywhere, and no money is allocated between businesses.
 - `services/payment_service.py` defines the interface a future, approved settlement method will implement.
+- Cash payments (and cash refunds on returns) are tied to the cashier's **counter session** so the drawer
+  can be reconciled ([cash-counter.md](cash-counter.md)). This is physical cash tracking, not settlement:
+  a cash payment's business is only what the cashier recorded, and nothing is split between businesses.
 
 ## 8. Security
 

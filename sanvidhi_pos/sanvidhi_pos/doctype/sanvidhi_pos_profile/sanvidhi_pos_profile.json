@@ -15,6 +15,7 @@
   "allow_discount",
   "max_discount_percentage",
   "allow_returns",
+  "require_counter_session",
   "sb_sites",
   "sites",
   "sb_users",
@@ -88,13 +89,20 @@
    "fieldtype": "Table",
    "label": "Users",
    "options": "Sanvidhi POS Profile User"
+  },
+  {
+   "default": "0",
+   "description": "Every checkout on this profile must use a terminal with an open counter session.",
+   "fieldname": "require_counter_session",
+   "fieldtype": "Check",
+   "label": "Require Counter Session"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-13 23:57:09.982649",
+ "modified": "2026-12-14 00:40:05.074315",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS Profile",

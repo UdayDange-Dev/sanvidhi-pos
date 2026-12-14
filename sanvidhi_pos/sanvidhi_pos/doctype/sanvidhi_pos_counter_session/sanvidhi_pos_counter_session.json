@@ -1,0 +1,364 @@
+{
+ "actions": [],
+ "allow_bulk_edit": 1,
+ "allow_rename": 1,
+ "autoname": "SPOS-CS-.YYYY.-.#####",
+ "creation": "2026-12-14 00:40:03.665652",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "terminal",
+  "pos_profile",
+  "cashier",
+  "cb_head",
+  "status",
+  "currency",
+  "review_status",
+  "sb_open",
+  "opening_datetime",
+  "opening_cash",
+  "cb_open",
+  "opening_notes",
+  "sb_close",
+  "cash_sales",
+  "cash_in",
+  "cash_out",
+  "cash_refunds",
+  "adjustments",
+  "expected_cash",
+  "cb_close",
+  "counted_cash",
+  "variance",
+  "non_cash_total",
+  "sale_count",
+  "closing_datetime",
+  "closed_by",
+  "sb_close2",
+  "closing_notes",
+  "cash_by_business",
+  "sb_review",
+  "post_close_adjustments",
+  "adjusted_variance",
+  "cb_review",
+  "reviewed_by",
+  "reviewed_on",
+  "review_notes",
+  "amended_from"
+ ],
+ "fields": [
+  {
+   "fieldname": "terminal",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Terminal",
+   "options": "Sanvidhi POS Terminal",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "pos_profile",
+   "fieldtype": "Link",
+   "label": "POS Profile",
+   "options": "Sanvidhi POS Profile",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cashier",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Cashier",
+   "options": "User",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "cb_head",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Open",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Open\nClosed",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "options": "Currency",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "review_status",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Review Status",
+   "options": "\nPending Review\nReviewed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_open",
+   "fieldtype": "Section Break",
+   "label": "Opening"
+  },
+  {
+   "fieldname": "opening_datetime",
+   "fieldtype": "Datetime",
+   "label": "Opening Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "opening_cash",
+   "fieldtype": "Currency",
+   "label": "Opening Cash (Float)",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_open",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "opening_notes",
+   "fieldtype": "Small Text",
+   "label": "Opening Notes",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_close",
+   "fieldtype": "Section Break",
+   "label": "Closing Summary"
+  },
+  {
+   "fieldname": "cash_sales",
+   "fieldtype": "Currency",
+   "label": "Cash Sales",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cash_in",
+   "fieldtype": "Currency",
+   "label": "Cash In",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cash_out",
+   "fieldtype": "Currency",
+   "label": "Cash Out",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cash_refunds",
+   "fieldtype": "Currency",
+   "label": "Cash Refunds",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "adjustments",
+   "fieldtype": "Currency",
+   "label": "Adjustments While Open",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "description": "Opening + cash sales + cash in - cash out - cash refunds (+ manager adjustments made while open).",
+   "fieldname": "expected_cash",
+   "fieldtype": "Currency",
+   "label": "Expected Closing Cash",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_close",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "counted_cash",
+   "fieldtype": "Currency",
+   "label": "Actual Counted Cash",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "description": "Counted - expected.",
+   "fieldname": "variance",
+   "fieldtype": "Currency",
+   "label": "Cash Difference (Variance)",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "non_cash_total",
+   "fieldtype": "Currency",
+   "label": "Non-Cash Payments (Not in Drawer)",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sale_count",
+   "fieldtype": "Int",
+   "label": "Sales With Cash",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closing_datetime",
+   "fieldtype": "Datetime",
+   "label": "Closing Datetime",
+   "read_only": 1
+  },
+  {
+   "fieldname": "closed_by",
+   "fieldtype": "Link",
+   "label": "Closed By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_close2",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "closing_notes",
+   "fieldtype": "Small Text",
+   "label": "Closing Notes",
+   "read_only": 1
+  },
+  {
+   "description": "Uses the business chosen on each payment. Cash without a business stays unallocated; nothing is split automatically.",
+   "fieldname": "cash_by_business",
+   "fieldtype": "Table",
+   "label": "Cash by Business",
+   "options": "Sanvidhi Counter Session Business",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_review",
+   "fieldtype": "Section Break",
+   "label": "Review and Corrections"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "post_close_adjustments",
+   "fieldtype": "Currency",
+   "label": "Adjustments After Closing",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "adjusted_variance",
+   "fieldtype": "Currency",
+   "label": "Variance After Adjustments",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_review",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "reviewed_by",
+   "fieldtype": "Link",
+   "label": "Reviewed By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "reviewed_on",
+   "fieldtype": "Datetime",
+   "label": "Reviewed On",
+   "read_only": 1
+  },
+  {
+   "allow_on_submit": 1,
+   "fieldname": "review_notes",
+   "fieldtype": "Small Text",
+   "label": "Review Notes",
+   "read_only": 1
+  },
+  {
+   "fieldname": "amended_from",
+   "fieldtype": "Link",
+   "label": "Amended From",
+   "no_copy": 1,
+   "options": "Sanvidhi POS Counter Session",
+   "print_hide": 1,
+   "read_only": 1,
+   "search_index": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "is_submittable": 1,
+ "link_display_mode": "Search",
+ "links": [],
+ "modified": "2026-12-14 00:40:03.665652",
+ "modified_by": "Administrator",
+ "module": "Sanvidhi POS",
+ "name": "Sanvidhi POS Counter Session",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sanvidhi POS Administrator"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sanvidhi POS Manager"
+  },
+  {
+   "export": 1,
+   "if_owner": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sanvidhi POS Cashier"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sanvidhi POS Auditor"
+  }
+ ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "search_fields": "terminal,cashier,status",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "terminal",
+ "track_changes": 1
+}

@@ -13,6 +13,10 @@
   "cb_defaults",
   "product_cache_ttl_minutes",
   "sync_page_size",
+  "sb_cash",
+  "cashier_cash_out_limit",
+  "cb_cash",
+  "variance_tolerance",
   "sb_network",
   "allow_insecure_http_for_trusted_hosts",
   "trusted_hosts"
@@ -76,6 +80,27 @@
    "fieldtype": "Table",
    "label": "Trusted Hosts",
    "options": "Sanvidhi Trusted Host"
+  },
+  {
+   "fieldname": "sb_cash",
+   "fieldtype": "Section Break",
+   "label": "Cash Counter"
+  },
+  {
+   "description": "Largest single Cash Out a cashier may record. Larger amounts, and any amount when this is 0, need a POS Manager.",
+   "fieldname": "cashier_cash_out_limit",
+   "fieldtype": "Currency",
+   "label": "Cashier Cash Out Limit"
+  },
+  {
+   "fieldname": "cb_cash",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Differences up to this amount are not flagged as discrepancies.",
+   "fieldname": "variance_tolerance",
+   "fieldtype": "Currency",
+   "label": "Cash Variance Tolerance"
   }
  ],
  "grid_page_length": 50,
@@ -83,7 +108,7 @@
  "issingle": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-13 23:57:08.992321",
+ "modified": "2026-12-14 00:40:05.604461",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS Settings",

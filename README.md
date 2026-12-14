@@ -25,14 +25,16 @@ business's own ERPNext site**, through its REST API, and the customer gets one c
   failed site, automatic retry, recovery of interrupted checkouts, full audit log.
 - **Receipts, transaction history, invoice recovery and returns** — returns create credit notes against the
   original invoice on the original site.
+- **Cash counters** — opening float, cash in/out, cash sales and refunds, expected cash, counted cash and
+  variance at closing, manager review. Drawer tracking only.
 - **Payments** — recorded but deliberately **not settled**: collection and intercompany settlement are open
   business decisions.
 
 ## Pages
 
-Sanvidhi POS workspace → POS Home (dashboard) · POS Terminal · Products · Customers · Transactions ·
+Sanvidhi POS workspace → POS Home (dashboard) · POS Terminal · Counter Management · Products · Customers · Transactions ·
 Invoice Recovery · Returns · Site Connections · POS Profiles · Terminals · Settings · Customer Mappings ·
-Operation Log.
+Counter Sessions · Cash Movements · Operation Log.
 
 ## Documentation
 
@@ -43,6 +45,7 @@ Operation Log.
 | [Site connection guide](docs/site-connection-guide.md) | Connecting an ERPNext site; integration user and least-privilege roles |
 | [Checkout workflow](docs/checkout-workflow.md) | How a multi-site checkout, receipt and return work |
 | [Error recovery](docs/error-recovery.md) | Failures, retries, idempotency, audit |
+| [Cash counter](docs/cash-counter.md) | Counter sessions, cash in/out, closing, variance, review |
 | [API reference](docs/api.md) | Whitelisted endpoints and their roles |
 | [Architecture](docs/architecture.md) | Design, DocTypes, security, open decisions |
 | [Testing](docs/testing.md) | Automated tests and the acceptance run |

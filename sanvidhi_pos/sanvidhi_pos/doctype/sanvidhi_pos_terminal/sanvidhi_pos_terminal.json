@@ -14,6 +14,8 @@
   "enabled",
   "cb_t",
   "location",
+  "require_counter_session",
+  "allow_multiple_sessions",
   "last_used_by",
   "last_used_on"
  ],
@@ -68,13 +70,27 @@
    "fieldtype": "Datetime",
    "label": "Last Used On",
    "read_only": 1
+  },
+  {
+   "default": "1",
+   "description": "Sales on this terminal need an open counter session with opening cash.",
+   "fieldname": "require_counter_session",
+   "fieldtype": "Check",
+   "label": "Require Counter Session"
+  },
+  {
+   "default": "0",
+   "description": "Allow several cashiers to have an open session on this terminal at the same time.",
+   "fieldname": "allow_multiple_sessions",
+   "fieldtype": "Check",
+   "label": "Allow Multiple Open Sessions"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-13 23:57:10.173362",
+ "modified": "2026-12-14 00:40:04.913115",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS Terminal",

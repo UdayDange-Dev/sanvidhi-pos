@@ -25,6 +25,8 @@ warehouses, price lists, taxes or credentials is in code.
 | Product Sync Page Size | 200 | Items fetched per API call during sync. |
 | Trusted Hosts | — | Hosts allowed to resolve to private addresses. |
 | Allow plain HTTP for trusted hosts | off | Development only; also requires developer mode. |
+| Cashier Cash Out Limit | 0 | Largest single cash out a cashier may record; 0 = managers only. See [cash-counter.md](cash-counter.md). |
+| Variance Tolerance | 0 | Closing variances within this amount are not flagged as discrepancies. |
 
 ## Site Connections
 
@@ -42,8 +44,14 @@ Discounts are percentages sent to ERPNext as input; ERPNext applies them and its
 
 ## POS Terminals
 
-Optional. A terminal names a physical counter and binds it to a profile; the terminal is recorded on each
+A terminal names a physical counter and binds it to a profile; the terminal is recorded on each
 transaction.
+
+- **Require Counter Session** (default on): checkout and cash payments need an open counter session on this
+  terminal. The same switch exists on the POS profile.
+- **Allow Multiple Sessions**: more than one open session on the terminal at a time (off by default).
+
+See [cash-counter.md](cash-counter.md).
 
 ## Customer mappings
 

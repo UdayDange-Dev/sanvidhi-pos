@@ -8,8 +8,10 @@ frappe.pages["spos-transactions"].on_page_load = function (wrapper) {
 	$(wrapper).find(".layout-main-section").addClass("spos-page");
 	frappe.breadcrumbs.add("Sanvidhi POS");
 	frappe.require(window.spos ? window.spos.ASSETS : ["/assets/sanvidhi_pos/js/sanvidhi_pos/common.js", "/assets/sanvidhi_pos/css/sanvidhi_pos.css"], () => {
-		wrapper.view = new SposTransactions(page);
-		wrapper.view.route();
+		frappe.require("/assets/sanvidhi_pos/js/sanvidhi_pos/counter.js", () => {
+			wrapper.view = new SposTransactions(page);
+			wrapper.view.route();
+		});
 	});
 };
 
@@ -130,6 +132,20 @@ class SposTransactions {
 		} else if (["Completed", "Partially Completed"].includes(t.status)) {
 			this.page.set_primary_action(__("Receipt"), () => S.show_receipt(name));
 		}
+		this.page.remove_inner_button(__("Record refund"));
+		this.page.remove_inner_button(__("Record payment"));
+		if (data.can_record_payment) {
+			this.page.add_inner_button(t.is_return ? __("Record refund") : __("Record payment"), async () => {
+				const ok = await S.counter.payment_dialog({
+					transaction: name,
+					is_return: !!t.is_return,
+					amount: t.invoice_total,
+					sites: (data.status.batches || []).filter((b) => b.status === "Submitted").map((b) => ({ site_connection: b.site_connection, site_name: b.site_name })),
+					existing: data.payments,
+				});
+				if (ok) this.show(name);
+			});
+		}
 		const batches = data.status.batches || [];
 		const items_by_site = {};
 		data.items.forEach((i) => (items_by_site[i.site_connection] = items_by_site[i.site_connection] || []).push(i));
@@ -151,7 +167,9 @@ class SposTransactions {
 			? `<div class="spos-card" style="margin-top:12px"><h5>${__("Cart lines")}</h5><table class="spos-table">${unbatched.map((i) => `<tr><td>${S.esc(i.item_name)}</td><td>${S.esc(i.site_connection)}</td><td class="text-right">${S.esc(i.qty)} ${S.esc(i.uom)}</td><td class="text-right">${S.money(i.estimated_rate)}</td></tr>`).join("")}</table></div>`
 			: "";
 		const payments = data.payments.length
-			? `<table class="spos-table">${data.payments.map((p) => `<tr><td>${S.esc(p.mode_of_payment)}</td><td>${S.esc(p.reference_no || "")}</td><td class="text-right">${S.money(p.amount)}</td><td class="spos-muted">${S.esc(__(p.status))}</td></tr>`).join("")}</table>`
+			? `<table class="spos-table">${data.payments.map((p) => `<tr><td>${S.esc(p.mode_of_payment)}<div class="spos-muted">${p.is_cash ? __("Drawer cash") : __("Not drawer cash")}${p.counter_session ? " · " + S.esc(p.counter_session) : ""}</div></td>
+				<td>${p.intended_site ? S.site_badge(p.intended_site, p.intended_site) : `<span class="spos-muted">${__("Not allocated")}</span>`}</td>
+				<td>${S.text(p.reference_no)}</td><td class="text-right">${S.money(t.is_return ? -p.amount : p.amount, t.currency)}</td><td class="spos-muted">${S.esc(__(p.status))}</td></tr>`).join("")}</table>`
 			: `<div class="spos-muted">${__("No payment recorded.")}</div>`;
 		const returns = data.returns.length
 			? data.returns.map((r) => `<div><a href="/desk/spos-transactions/${encodeURIComponent(r.name)}">${S.esc(r.name)}</a> ${S.indicator(r.status)} <span class="spos-muted">${S.esc(r.invoice_references || "")}</span></div>`).join("")

@@ -23,7 +23,7 @@ from frappe.utils import add_to_date, flt, get_datetime, now_datetime
 
 from sanvidhi_pos.integrations.erpnext_site_client import SiteClient
 from sanvidhi_pos.integrations.site_registry import get_connection, site_names_map
-from sanvidhi_pos.services import invoice_service
+from sanvidhi_pos.services import counter_service, invoice_service
 from sanvidhi_pos.services.customer_service import resolve_remote_customer
 from sanvidhi_pos.services.product_service import live_stock
 from sanvidhi_pos.utils.audit import log_operation
@@ -62,6 +62,8 @@ def prepare(transaction: str) -> dict:
 		raise InvalidStateError(_("Transaction {0} is {1}; it cannot be prepared for checkout.").format(txn.name, txn.status))
 	if not txn.items:
 		raise SanvidhiPOSError(_("The cart is empty."))
+	if kind == "Sale":
+		txn.counter_session = counter_service.require_checkout_session(txn)
 
 	groups: "OrderedDict[str, list]" = OrderedDict()
 	for row in txn.items:
@@ -218,6 +220,8 @@ def confirm(transaction: str, preview_hash_value: str, request_id: str | None = 
 		raise InvalidStateError(_("The checkout changed since it was reviewed. Review it again."))
 	if txn.prepared_on and get_datetime(txn.prepared_on) < add_to_date(now_datetime(), minutes=-_expiry_minutes()):
 		raise InvalidStateError(_("The preview expired. Review the checkout again."))
+	if not txn.is_return:
+		txn.counter_session = counter_service.require_checkout_session(txn)
 
 	batches = invoice_service.batches_of(txn.name)
 	if not batches or any(b.status != "Draft Created" for b in batches):

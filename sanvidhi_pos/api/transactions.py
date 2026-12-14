@@ -57,6 +57,19 @@ def search_transactions(query: str | None = None, status: str | None = None, fro
 	return {"rows": rows[:page_length], "has_more": len(rows) > page_length}
 
 
+def _can_record_payment(txn) -> bool:
+	from sanvidhi_pos.services.payment_service import RECORDABLE_STATUSES, REFUNDABLE_STATUSES
+
+	if txn.status not in (REFUNDABLE_STATUSES if txn.is_return else RECORDABLE_STATUSES):
+		return False
+	try:
+		require_transaction_access(txn, write=True)
+	except frappe.PermissionError:
+		frappe.clear_messages()
+		return False
+	return True
+
+
 @frappe.whitelist(methods=["GET"])
 def get_transaction(transaction: str) -> dict:
 	txn = _txn(transaction)
@@ -66,12 +79,14 @@ def get_transaction(transaction: str) -> dict:
 			"estimated_total", "total_qty", "invoice_references", "last_error", "prepared_on", "confirmed_on", "completed_on")},
 		"items": [{k: r.get(k) for k in ("name", "site_connection", "item_code", "item_name", "qty", "uom", "discount_percentage",
 			"estimated_rate", "remote_rate", "remote_amount", "returned_qty", "invoice_batch")} for r in txn.items],
-		"payments": [{k: p.get(k) for k in ("mode_of_payment", "amount", "reference_no", "intended_site", "status", "recorded_on")} for p in txn.payments],
+		"payments": [{k: p.get(k) for k in ("mode_of_payment", "amount", "reference_no", "intended_site", "status", "recorded_on",
+			"counter_session", "is_cash")} for p in txn.payments],
 		"status": checkout_service.status_payload(txn),
 		"returns": frappe.get_all(TXN, filters={"return_against": txn.name, "is_return": 1},
 			fields=["name", "status", "posting_datetime", "invoice_references"], order_by="creation asc"),
 		"can_retry": has_any_role(MANAGE_ROLES) and txn.status in ("Partially Completed", "Failed"),
 		"can_return": has_any_role(MANAGE_ROLES) and not txn.is_return and txn.status in ("Completed", "Partially Completed"),
+		"can_record_payment": _can_record_payment(txn),
 	}
 	if has_any_role(MANAGE_ROLES | {AUDITOR}):
 		data["log"] = frappe.get_all("Sanvidhi Operation Log", filters={"transaction_ref": txn.name},

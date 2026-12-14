@@ -114,7 +114,7 @@ class SposReturns {
 				${s.error ? `<div class="spos-error-text">${S.esc(s.error)}</div>` : ""}
 				<table class="spos-table">${s.items.map((i) => `<tr><td>${S.esc(i.item_name)}</td><td class="text-right">${S.esc(i.qty)} ${S.esc(i.uom)}</td><td class="text-right">${S.money(i.amount, s.currency)}</td></tr>`).join("")}</table>
 				${s.error ? "" : `<div class="spos-preview-totals"><b>${__("Credit")}: ${S.money(s.rounded_total || s.grand_total, s.currency)}</b></div>`}
-			</div>`).join("") + `<div class="spos-note">${__("Refunds are not paid out by Sanvidhi POS: refund handling between businesses is not yet approved.")}</div>`);
+			</div>`).join("") + `<div class="spos-note">${__("After the credit notes are created, record the refund on the return (Record refund). A cash refund is taken from your open counter drawer. Sanvidhi POS does not settle refunds between businesses.")}</div>`);
 		if (p.ready) {
 			const request_id = frappe.utils.get_random(16);
 			d.set_primary_action(__("Confirm and create credit notes"), async () => {
