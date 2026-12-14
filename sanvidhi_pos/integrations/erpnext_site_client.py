@@ -33,6 +33,7 @@ from sanvidhi_pos.utils.exceptions import (
 	RemoteValidationError,
 	UnsafeDestinationError,
 )
+from sanvidhi_pos.utils.locks import heartbeat
 from sanvidhi_pos.utils.validators import check_destination
 
 USER_AGENT = "SanvidhiPOS/0.1 (+frappe)"
@@ -111,6 +112,10 @@ class SiteClient:
 		if payload is not None:
 			headers["Content-Type"] = "application/json"
 
+		# Last step before the request leaves: inside a guarded checkout action, confirm that this
+		# worker still owns the transaction (atomic compare-token-and-renew). A worker that lost it
+		# raises TransactionLockLost here and never sends this or any later request.
+		heartbeat()
 		started = time.monotonic()
 		status_code = None
 		try:

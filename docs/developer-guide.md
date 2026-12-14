@@ -59,8 +59,41 @@ changes a transaction's checkout state (`save_cart` on an existing cart, `discar
 `back_to_cart`, `cancel`, `retry_transaction`, and the preview-expiry job) also runs under
 `utils.locks.transaction_guard`: a Redis lock per transaction, held for the whole action. A second action on the
 same transaction waits up to 3 seconds and is then refused with `TransactionBusyError`; scheduler jobs skip a
-busy transaction and look again on their next run. Take the guard before the row lock. The lock expires after
-10 minutes if its worker dies.
+busy transaction and look again on their next run. Take the guard before the row lock.
+
+**Lock lifecycle.** Every Redis operation is one atomic command or Lua script (redis-py `Lock`):
+
+| Step | Redis operation | When |
+|---|---|---|
+| Acquire | `SET key <random token> NX PX 180000` | Start of the action. The token is unique to this holder and kept in thread-local storage. |
+| Heartbeat | Lua: if `GET key` equals our token then `PEXPIRE key 180000`, else refuse | Immediately before every request to a business site (in `SiteClient.request`, after the request is built, nothing in between) and before every commit inside the action (`utils.db.commit`). |
+| Release | Lua: if `GET key` equals our token then `DEL key`, else refuse | End of the action, success or failure. |
+| Expiry | Redis drops the key 180 s after the last heartbeat | A worker that crashed or stalled never releases. |
+
+If the heartbeat is refused, or Redis cannot confirm it, the action raises `TransactionLockLost` before
+sending that request or committing, and sends and commits nothing more. Its uncommitted writes are rolled back,
+a "Transaction Lock Lost" Operation Log entry is written (transaction name and renewal count only, never the
+token), and the user sees a message to refresh. `TransactionLockLost` is not a `SanvidhiPOSError`, so the
+per-site error handling in checkout cannot swallow it and carry on with the next site. If the lock turns out to
+be gone only at release, after the last request, the loss is logged and the action's result stands. A failure to
+write that log entry never replaces the error being raised.
+
+180 s is longer than the longest single request can take (5 s connect + the 120 s maximum read timeout a site
+connection can configure), and the lock is renewed right before each request, so it does not expire while the
+action is making progress. A crashed worker's lock clears after at most 180 s; until then the transaction
+answers "busy".
+
+**What the lock cannot guarantee.** The check right before a request and the request itself are two steps. If a
+worker stalls after its last heartbeat for longer than 180 s (the process is paused or swapped out, the machine
+sleeps, or a business site keeps a reply trickling in for longer than the read timeout, which applies per read
+rather than to the whole reply), its lock can expire while that one request is still in flight, and another
+worker can start. The stalled worker then sends nothing more and commits nothing more once it resumes (its next
+heartbeat is refused), but the one request already sent may still take effect on the business site. That is why
+the lock is not the only protection: every remote invoice carries its batch's idempotency key, a batch is
+submitted only by the worker that claimed it (status Submitting, under a row lock), and every retry or new
+prepare first looks the invoice up on the business site by that key. An outcome that is unknown is reconciled,
+never repeated blindly. Background submission (the confirm and retry jobs) is protected by that per-batch claim,
+not by the transaction lock.
 
 ## Indexes
 

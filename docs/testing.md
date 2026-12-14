@@ -43,8 +43,9 @@ The mobile layout of the counting dialogs (390px) is checked in a browser run, n
 | `test_dashboard` | 9 | Only confirmed checkouts count as transactions, dated by confirmation (a cart from yesterday confirmed today counts today); sales dated by invoice submission with credit notes deducted; partial-checkout and recovery counts; cash variances pending review; open counters and every figure scoped to the cashier; no credentials in the response. |
 | `test_pagination` | 14 | Paging helpers clamp input; transactions, recovery queue (both sections, totals, unknown section), returnable sales and closed sessions page newest first with no overlap or gap, filters and search apply before paging, past-the-end and empty pages, cashier scope, role checks, issue filter and overview counts over every closed session. |
 | `test_concurrency` | 7 | A second prepare, a cart edit, confirm, back-to-cart, cancel or discard arriving while a prepare is talking to a business site is refused; a second confirm during submission and a second retry are refused; one draft and one invoice per site afterwards; the lock is released after success and failure; preview expiry skips a transaction in use and re-checks its state under the lock. |
+| `test_lock_heartbeat` | 9 | Against real Redis: the lock outlasts the longest remote call; it is renewed immediately before every request; an action longer than several lock lifetimes keeps it; after the lock expires and another worker takes it, no further request is sent, the successor's lock is neither renewed nor released, and the loss is logged without the token; Redis failing during renewal stops the action; expiry after the last request is logged, not raised; a failing audit log does not hide the loss; a crashed worker's lock expires and recovery replaces drafts without duplicates. |
 
-Last full run: **166 tests, all passing** (Frappe 16.65.0, ERPNext 16.63.0, Python 3.14).
+Last full run: **175 tests, all passing** (Frappe 16.65.0, ERPNext 16.63.0, Python 3.14).
 
 ## Acceptance run against real ERPNext (development only)
 

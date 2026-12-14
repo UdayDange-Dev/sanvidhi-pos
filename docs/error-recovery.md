@@ -25,6 +25,7 @@ changes, and only then creates or submits what is truly missing.
 | Double click on Confirm / repeated API call | Same request id → same result. A second confirm of a processing transaction does nothing. | — |
 | Retry clicked twice / retry while auto-retry runs | Row lock + status claim: only one process submits a batch. | — |
 | Two checkout actions on one transaction at once (double click on Review, two tabs, cart edit during prepare, preview expiry while confirming) | A per-transaction lock lets one run; the other is refused with "busy" (the scheduler skips it until its next run). No second draft or invoice is created. | Wait a moment and refresh. |
+| A worker crashed or stalled while holding a transaction | Its lock expires after at most 3 minutes; meanwhile the transaction answers "busy". A stalled worker that resumes finds its lock gone, stops before its next request or save, and a "Transaction Lock Lost" entry is logged. | Refresh. Prepare again or retry: drafts and invoices are found on each business site by key first, never duplicated. |
 
 ## Retrying
 
