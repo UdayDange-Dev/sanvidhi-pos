@@ -34,7 +34,11 @@ class SposCounters {
 				<div class="spos-panel-tools"><label class="spos-check"><input type="checkbox" class="spos-only-issues"> ${__("Only discrepancies or pending review")}</label></div></header>
 				<div class="spos-closed"></div></section>
 		</div>`).appendTo(page.main);
-		this.$body.find(".spos-only-issues").on("change", () => this.render_closed());
+		this.$body.find(".spos-only-issues").on("change", () => this.load_closed(false));
+		this.$body.on("click", ".spos-closed .spos-load-more", (e) => {
+			$(e.currentTarget).prop("disabled", true);
+			this.load_closed(true);
+		});
 		this.$body.on("click", "[data-session]", (e) => {
 			e.preventDefault();
 			this.S.counter.show_session($(e.currentTarget).attr("data-session"), () => this.load());
@@ -65,14 +69,17 @@ class SposCounters {
 			S.kpi_card({ label: __("Pending Review"), value_html: n(d.pending_review), icon: "today", sub: __("Closed sessions"),
 				state: d.pending_review ? "warn" : "", state_label: d.pending_review ? __("Review needed") : "" }),
 			S.kpi_card({ label: __("Discrepancies"), value_html: n(d.discrepancies), icon: "solid-warning",
-				sub: __("Beyond tolerance {0}", [format_currency(d.tolerance, frappe.boot.sysdefaults.currency)]),
+				sub: __("Beyond tolerance {0}, not yet reviewed", [format_currency(d.tolerance, frappe.boot.sysdefaults.currency)]),
 				state: d.discrepancies ? "alert" : "", state_label: d.discrepancies ? __("Check variance") : "" }),
 		].join(""));
 		this.$body.find(".spos-n-active").text(d.active.length);
 		this.$body.find(".spos-n-terminals").text((d.terminals || []).length);
 		this.render_active();
 		this.render_terminals();
-		this.render_closed();
+		// first page of closings comes with the overview; with the filter on, ask the server for the filtered list
+		this.closed = { rows: d.closed, more: d.closed_more };
+		if (this.$body.find(".spos-only-issues").is(":checked")) this.load_closed(false);
+		else this.render_closed();
 	}
 
 	sum_html(rows, key) {
@@ -129,11 +136,23 @@ class SposCounters {
 		}));
 	}
 
+	// Closed sessions are paged and filtered on the server (all sessions, not only the page in the browser).
+	async load_closed(more) {
+		const seq = more ? this.closed_seq : (this.closed_seq = (this.closed_seq || 0) + 1);
+		const only = this.$body.find(".spos-only-issues").is(":checked") ? 1 : 0;
+		const have = more && this.closed ? this.closed.rows : [];
+		const r = await this.S.get("counters.closed_sessions", { start: have.length, page_length: 30, only_issues: only });
+		if (seq !== this.closed_seq) return;
+		const seen = new Set(have.map((x) => x.name));
+		this.closed = { rows: have.concat(r.rows.filter((x) => !seen.has(x.name))), more: r.has_more };
+		this.render_closed();
+	}
+
 	render_closed() {
 		const S = this.S;
-		if (!this.data) return;
+		if (!this.data || !this.closed) return;
 		const only = this.$body.find(".spos-only-issues").is(":checked");
-		const rows = this.data.closed.filter((c) => !only || c.discrepancy || c.review_status === "Pending Review");
+		const rows = this.closed.rows;
 		if (!rows.length) return this.$body.find(".spos-closed").html(S.empty_state(only ? __("No discrepancies or sessions waiting for review.") : __("No closed counter sessions yet."), "check"));
 		this.$body.find(".spos-closed").html(S.table({
 			cols: [{ label: __("Session"), width: "16%" }, { label: __("POS Counter / Cashier"), width: "18%" }, { label: __("Closed"), width: "13%" },
@@ -150,6 +169,6 @@ class SposCounters {
 				S.counter.variance_html(c.adjusted_variance, c.currency),
 				S.indicator(c.review_status || "Pending Review"),
 			]),
-		}));
+		}) + (this.closed.more ? `<div class="spos-panel-foot"><button class="btn btn-default btn-sm spos-load-more">${__("Load more")}</button></div>` : ""));
 	}
 }

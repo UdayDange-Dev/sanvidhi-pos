@@ -5,7 +5,7 @@
 
 import frappe
 
-from sanvidhi_pos.api import parse_list
+from sanvidhi_pos.api import page_args, paged, parse_list
 from sanvidhi_pos.services import return_service
 from sanvidhi_pos.utils.permissions import MANAGE_ROLES, require_roles
 from sanvidhi_pos.utils.validators import clean_text
@@ -14,13 +14,16 @@ TXN = "Sanvidhi POS Transaction"
 
 
 @frappe.whitelist(methods=["GET"])
-def find_sales(query: str | None = None) -> list[dict]:
+def find_sales(query: str | None = None, start=0, page_length=30) -> dict:
+	"""Completed sales that can be returned, newest first, a page at a time: {rows, has_more}."""
 	require_roles(MANAGE_ROLES)
+	start, page_length = page_args(start, page_length, default=30, maximum=100)
 	q = clean_text(query, 100)
 	or_filters = [["name", "like", f"%{q}%"], ["customer_name", "like", f"%{q}%"], ["invoice_references", "like", f"%{q}%"]] if q else None
-	return frappe.get_all(TXN, filters={"is_return": 0, "status": ["in", ["Completed", "Partially Completed"]]}, or_filters=or_filters,
+	rows = frappe.get_all(TXN, filters={"is_return": 0, "status": ["in", ["Completed", "Partially Completed"]]}, or_filters=or_filters,
 		fields=["name", "customer_name", "posting_datetime", "invoice_total", "currency", "invoice_references", "return_status"],
-		order_by="creation desc", limit=30)
+		order_by="creation desc, name desc", limit_start=start, limit_page_length=page_length + 1)
+	return paged(rows, page_length)
 
 
 @frappe.whitelist(methods=["GET"])

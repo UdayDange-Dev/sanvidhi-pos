@@ -30,6 +30,10 @@ class SposReturns {
 		</div>`).appendTo(page.main);
 		this.$body.find(".spos-q").on("input", frappe.utils.debounce(() => this.search(), 300));
 		this.$body.on("click", "tr[data-sale]", (e) => frappe.set_route("spos-returns", $(e.currentTarget).attr("data-sale")));
+		this.$body.on("click", ".spos-sales .spos-load-more", (e) => {
+			$(e.currentTarget).prop("disabled", true);
+			this.search(true);
+		});
 		this.$body.on("keydown", "tr[data-sale]", (e) => e.key === "Enter" && frappe.set_route("spos-returns", $(e.currentTarget).attr("data-sale")));
 	}
 
@@ -42,26 +46,33 @@ class SposReturns {
 		}
 	}
 
-	async search() {
+	// Server-side search, 30 sales a page. A newer search (typing) always wins over an older, slower one.
+	async search(more = false) {
 		const S = this.S;
-		const rows = await S.get("returns.find_sales", { query: this.$body.find(".spos-q").val() });
+		const seq = more ? this.seq : (this.seq = (this.seq || 0) + 1);
+		const query = this.$body.find(".spos-q").val();
+		if (!more) this.sales = [];
+		const r = await S.get("returns.find_sales", { query, start: this.sales.length, page_length: 30 });
+		if (seq !== this.seq) return;
+		const seen = new Set(this.sales.map((x) => x.name));
+		this.sales = this.sales.concat(r.rows.filter((x) => !seen.has(x.name)));
+		const rows = this.sales;
 		this.$body.find(".spos-sales").html(S.panel({
-			title: __("Completed sales"), count: rows.length,
+			title: __("Completed sales"), count: rows.length + (r.has_more ? "+" : ""),
 			body: rows.length
 				? S.table({
 					cols: [{ label: __("Sale") }, { label: __("Date") }, { label: __("Customer") }, { label: __("Invoices") }, { label: __("Total"), cls: "text-right" }, { label: __("Returns") }],
-					min: 740,
 					row_attr: (i) => `class="spos-click" tabindex="0" data-sale="${S.esc(rows[i].name)}"`,
-					rows: rows.map((r) => [
-						`<b>${S.esc(r.name)}</b>`,
-						S.datetime(r.posting_datetime),
-						S.esc(r.customer_name || __("Walk-in")),
-						`<span class="spos-refs">${S.esc(r.invoice_references || "—")}</span>`,
-						S.money(r.invoice_total, r.currency),
-						`<span class="spos-muted">${S.esc(__(r.return_status || "—"))}</span>`,
+					rows: rows.map((x) => [
+						`<b>${S.esc(x.name)}</b>`,
+						S.datetime(x.posting_datetime),
+						S.esc(x.customer_name || __("Walk-in")),
+						`<span class="spos-refs">${S.esc(x.invoice_references || "—")}</span>`,
+						S.money(x.invoice_total, x.currency),
+						`<span class="spos-muted">${S.esc(__(x.return_status || "—"))}</span>`,
 					]),
-				})
-				: S.empty_state(__("No completed sale found."), "change"),
+				}) + (r.has_more ? `<div class="spos-panel-foot"><button class="btn btn-default btn-sm spos-load-more">${__("Load more")}</button></div>` : "")
+				: S.empty_state(query ? __("No completed sale matches “{0}”.", [S.esc(query)]) : __("No completed sale found."), "change"),
 		}));
 	}
 

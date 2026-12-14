@@ -79,6 +79,12 @@ def counter_overview() -> dict:
 	return counter_service.overview()
 
 
+@frappe.whitelist(methods=["GET"])
+def closed_sessions(start=0, page_length=30, only_issues=0) -> dict:
+	"""Further pages of closed counter sessions (POS Counter Management), optionally only discrepancies or pending review."""
+	return counter_service.closed_sessions(start=start, page_length=page_length, only_issues=only_issues)
+
+
 @frappe.whitelist(methods=["POST"])
 def review_session(counter_session: str, review_notes: str | None = None) -> dict:
 	counter_service.review_session(counter_session, review_notes)

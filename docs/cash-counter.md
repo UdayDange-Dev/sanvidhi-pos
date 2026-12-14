@@ -128,5 +128,6 @@ is allowed.
 | `record_cash_movement(counter_session, movement_type, amount, reason, reference_no?, notes?)` | POST | Cash In, Cash Out or (managers) Adjustment. |
 | `close_counter(counter_session, denominations, closing_notes?, counted_cash?)` | POST | Close with the closing count and freeze the summary. `counted_cash`, if sent, must equal the counted total. |
 | `get_session(counter_session)` | GET | Session, figures, movements and payments. |
-| `counter_overview()` | GET | POS counters, open sessions and latest closings (managers, auditors). |
+| `counter_overview()` | GET | POS counters, open sessions, the first page of closed sessions (`closed`, `closed_more`) and two counts over every closed session in scope: `pending_review` (not yet reviewed) and `discrepancies` (not yet reviewed and beyond the variance tolerance). Cashiers see only their own. |
+| `closed_sessions(start=0, page_length=30, only_issues=0)` | GET | Closed sessions, newest closing first, paged `{rows, has_more}` (at most 100 a page). `only_issues=1`: only sessions pending review or beyond the tolerance, filtered on the server. |
 | `review_session(counter_session, review_notes?)` | POST | Mark a closed session reviewed (managers). |

@@ -6,7 +6,7 @@
 import frappe
 from frappe import _
 
-from sanvidhi_pos.api import as_int, remote_errors
+from sanvidhi_pos.api import as_int, page_args, paged, remote_errors
 from sanvidhi_pos.services import checkout_service, retry_service
 from sanvidhi_pos.services.receipt_service import get_receipt as _receipt
 from sanvidhi_pos.utils.permissions import (
@@ -49,12 +49,12 @@ def search_transactions(query: str | None = None, status: str | None = None, fro
 	q = clean_text(query, 100)
 	or_filters = [["name", "like", f"%{q}%"], ["customer_name", "like", f"%{q}%"],
 		["invoice_references", "like", f"%{q}%"], ["sites_involved", "like", f"%{q}%"]] if q else None
-	page_length = min(max(as_int(page_length, 50), 1), 200)
+	start, page_length = page_args(start, page_length)
 	rows = frappe.get_all(TXN, filters=filters, or_filters=or_filters,
 		fields=["name", "status", "is_return", "return_against", "customer_name", "posting_datetime", "cashier", "invoice_total",
 			"currency", "estimated_total", "sites_involved", "invoice_references", "payment_status", "return_status"],
-		order_by="creation desc", limit_start=max(as_int(start), 0), limit_page_length=page_length + 1)
-	return {"rows": rows[:page_length], "has_more": len(rows) > page_length}
+		order_by="creation desc, name desc", limit_start=start, limit_page_length=page_length + 1)
+	return paged(rows, page_length)
 
 
 def _can_record_payment(txn) -> bool:
@@ -108,15 +108,37 @@ def retry_failed(transaction: str) -> dict:
 		return retry_service.retry_transaction(transaction)
 
 
+RECOVERY = {
+	"batches": ("Sanvidhi Invoice Batch", {"status": ["in", ["Failed", "Submitting"]]},
+		["name", "transaction", "site_connection", "batch_type", "status", "error_type", "last_error", "attempts",
+			"max_attempts", "next_retry_on", "last_attempt_on", "remote_invoice", "grand_total", "currency"]),
+	"transactions": (TXN, {"status": ["in", ["Partially Completed", "Failed", "Processing"]]},
+		["name", "status", "customer_name", "posting_datetime", "invoice_references", "last_error", "is_return"]),
+}
+
+
+def _recovery_page(section: str, start: int, page_length: int) -> dict:
+	doctype, filters, fields = RECOVERY[section]
+	rows = frappe.get_all(doctype, filters=filters, fields=fields, order_by="modified desc, name desc",
+		limit_start=start, limit_page_length=page_length + 1)
+	return {**paged(rows, page_length), "total": frappe.db.count(doctype, filters)}
+
+
 @frappe.whitelist(methods=["GET"])
-def recovery_queue() -> dict:
-	"""Batches needing attention and transactions not fully completed."""
+def recovery_queue(section: str | None = None, start=0, page_length=50) -> dict:
+	"""Batches needing attention and transactions not fully completed, a page at a time.
+
+	Without `section`: the first page of both lists (keys batches / transactions, as before) plus
+	batches_more / transactions_more and their totals. With section="batches" or "transactions": the
+	next page of that list only, as {rows, has_more, total}."""
 	require_roles(MANAGE_ROLES | {AUDITOR})
-	batches = frappe.get_all("Sanvidhi Invoice Batch", filters={"status": ["in", ["Failed", "Submitting"]]},
-		fields=["name", "transaction", "site_connection", "batch_type", "status", "error_type", "last_error", "attempts",
-			"max_attempts", "next_retry_on", "last_attempt_on", "remote_invoice", "grand_total", "currency"],
-		order_by="modified desc", limit=200)
-	txns = frappe.get_all(TXN, filters={"status": ["in", ["Partially Completed", "Failed", "Processing"]]},
-		fields=["name", "status", "customer_name", "posting_datetime", "invoice_references", "last_error", "is_return"],
-		order_by="modified desc", limit=200)
-	return {"batches": batches, "transactions": txns, "can_retry": has_any_role(MANAGE_ROLES)}
+	start, page_length = page_args(start, page_length)
+	if section:
+		if section not in RECOVERY:
+			frappe.throw(_("Unknown section {0}.").format(section))
+		return _recovery_page(section, start, page_length)
+	out = {"can_retry": has_any_role(MANAGE_ROLES)}
+	for key in RECOVERY:
+		page = _recovery_page(key, 0, page_length)
+		out[key], out[f"{key}_more"], out[f"{key}_total"] = page["rows"], page["has_more"], page["total"]
+	return out

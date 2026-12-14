@@ -28,6 +28,7 @@ from sanvidhi_pos.utils import denominations as cash_count
 from sanvidhi_pos.utils.audit import log_operation
 from sanvidhi_pos.utils.db import commit
 from sanvidhi_pos.utils.exceptions import InvalidStateError, SanvidhiPOSError
+from sanvidhi_pos.utils.paging import page_args, paged
 from sanvidhi_pos.utils.permissions import (
 	MANAGE_ROLES,
 	SELL_ROLES,
@@ -485,22 +486,67 @@ def overview() -> dict:
 	for t in terminals:
 		t["open_sessions"] = by_terminal.get(t.name, [])
 
-	closed_filters = {"status": "Closed", "docstatus": 1}
-	if mine_only:
-		closed_filters["cashier"] = user
-	closed = frappe.get_all(SESSION, filters=closed_filters, fields=["name", "terminal", "cashier", "closing_datetime", "currency",
-		"opening_cash", "cash_sales", "cash_in", "cash_out", "cash_refunds", "expected_cash", "counted_cash", "variance",
-		"adjusted_variance", "review_status"], order_by="closing_datetime desc", limit=30)
-	for c in closed:
-		c["cashier_name"] = frappe.utils.get_fullname(c.cashier)
-		c["discrepancy"] = abs(flt(c.adjusted_variance)) > tolerance + 0.005
+	closed = closed_sessions(start=0, page_length=CLOSED_PAGE)
 	return {
 		"scope": "mine" if mine_only else "all",
 		"terminals": terminals,
 		"active": active,
-		"closed": closed,
-		"pending_review": sum(1 for c in closed if c.review_status == "Pending Review"),
-		"discrepancies": sum(1 for c in closed if c["discrepancy"]),
+		"closed": closed["rows"],
+		"closed_more": closed["has_more"],
+		# counted over every closed session in scope, not only the page shown
+		"pending_review": _closed_count(mine_only, user, tolerance, pending=True),
+		"discrepancies": _closed_count(mine_only, user, tolerance, pending=True, beyond_tolerance=True),
 		"tolerance": tolerance,
 		"can_review": has_any_role(MANAGE_ROLES),
 	}
+
+
+CLOSED_PAGE = 30
+CLOSED_FIELDS = ("name", "terminal", "cashier", "closing_datetime", "currency", "opening_cash", "cash_sales", "cash_in",
+	"cash_out", "cash_refunds", "expected_cash", "counted_cash", "variance", "adjusted_variance", "review_status")
+
+
+def _closed_query(mine_only: bool, user: str, tolerance: float, pending: bool = False, beyond_tolerance: bool = False,
+	issues: bool = False):
+	"""Closed (submitted) counter sessions in the viewer's scope. pending: not yet reviewed; beyond_tolerance: the
+	difference after adjustments exceeds the tolerance; issues: either of the two (the page's "discrepancies or
+	pending review" filter)."""
+	from frappe.query_builder.functions import Abs, Coalesce
+
+	S = frappe.qb.DocType(SESSION)
+	q = frappe.qb.from_(S).where((S.status == "Closed") & (S.docstatus == 1))
+	if mine_only:
+		q = q.where(S.cashier == user)
+	is_pending = (S.review_status == "Pending Review") | S.review_status.isnull()
+	is_beyond = Abs(Coalesce(S.adjusted_variance, 0)) > tolerance + 0.005
+	if pending:
+		q = q.where(is_pending)
+	if beyond_tolerance:
+		q = q.where(is_beyond)
+	if issues:
+		q = q.where(is_pending | is_beyond)
+	return q, S
+
+
+def _closed_count(mine_only: bool, user: str, tolerance: float, **kw) -> int:
+	from frappe.query_builder.functions import Count
+
+	q, S = _closed_query(mine_only, user, tolerance, **kw)
+	return int(q.select(Count(S.name)).run()[0][0] or 0)
+
+
+def closed_sessions(start=0, page_length=CLOSED_PAGE, only_issues=0) -> dict:
+	"""Closed counter sessions, newest closing first, a page at a time: {rows, has_more}. Filtering for
+	discrepancies / pending review happens here, over every session, not in the browser over one page."""
+	require_roles(VIEW_ROLES)
+	mine_only = not has_any_role(MANAGE_ROLES | {"Sanvidhi POS Auditor"})
+	tolerance = flt(frappe.get_cached_doc("Sanvidhi POS Settings").variance_tolerance)
+	start, page_length = page_args(start, page_length, default=CLOSED_PAGE, maximum=100)
+	q, S = _closed_query(mine_only, frappe.session.user, tolerance, issues=str(only_issues or "0").strip().lower() in ("1", "true"))
+	rows = (q.select(*[S[f] for f in CLOSED_FIELDS])
+		.orderby(S.closing_datetime, order=frappe.qb.desc).orderby(S.name, order=frappe.qb.desc)
+		.limit(page_length + 1).offset(start)).run(as_dict=True)
+	for c in rows:
+		c["cashier_name"] = frappe.utils.get_fullname(c.cashier)
+		c["discrepancy"] = abs(flt(c.adjusted_variance)) > tolerance + 0.005
+	return paged(rows, page_length)

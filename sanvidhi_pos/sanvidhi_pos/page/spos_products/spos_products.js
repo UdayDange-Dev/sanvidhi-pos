@@ -18,7 +18,7 @@ class SposProducts {
 		this.page = page;
 		this.S = window.spos;
 		this.S.nav_buttons(page, "spos-products");
-		this.start = 0;
+
 		this.rows = [];
 		this.$body = $(`<div class="spos-stack">
 			<div class="spos-toolbar">
@@ -32,7 +32,10 @@ class SposProducts {
 				<div class="spos-rows"></div><div class="spos-more"></div></section>
 		</div>`).appendTo(page.main);
 		this.$body.find("input, select").on("input change", frappe.utils.debounce(() => this.load(true), 300));
-		this.$body.find(".spos-more").on("click", "button", () => this.load(false));
+		this.$body.find(".spos-more").on("click", "button", (e) => {
+			$(e.currentTarget).prop("disabled", true);
+			this.load(false);
+		});
 		this.init();
 	}
 
@@ -57,17 +60,17 @@ class SposProducts {
 
 	async load(reset) {
 		const S = this.S;
-		if (reset) {
-			this.start = 0;
-			this.rows = [];
-		}
+		const seq = reset ? (this.seq = (this.seq || 0) + 1) : this.seq;
 		const f = (sel) => this.$body.find(sel);
 		const r = await S.get("products.browse_products", {
 			query: f(".spos-q").val(), site: f(".spos-site").val(), item_group: f(".spos-group").val(),
-			in_stock_only: f(".spos-instock").is(":checked") ? 1 : 0, start: this.start, page_length: 50,
+			in_stock_only: f(".spos-instock").is(":checked") ? 1 : 0, start: reset ? 0 : this.rows.length, page_length: 50,
 		});
-		this.rows = this.rows.concat(r.items);
-		this.start += r.items.length;
+		if (seq !== this.seq) return; // filters changed while this page was loading
+		const key = (x) => `${x.site_connection}:${x.item_code}`;
+		const have = reset ? [] : this.rows;
+		const seen = new Set(have.map(key));
+		this.rows = have.concat(r.items.filter((x) => !seen.has(key(x))));
 		f(".spos-shown").text(this.rows.length);
 		f(".spos-rows").html(this.rows.length
 			? S.table({

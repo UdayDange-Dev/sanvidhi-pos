@@ -23,7 +23,7 @@ class SposTransactions {
 	constructor(page) {
 		this.page = page;
 		this.S = window.spos;
-		this.start = 0;
+
 		this.S.nav_buttons(page, "spos-transactions");
 		this.$list = $(`<div></div>`).appendTo(page.main);
 		this.$detail = $(`<div></div>`).appendTo(page.main).hide();
@@ -56,7 +56,10 @@ class SposTransactions {
 		this.$list.find("input, select").on("input change", reload);
 		this.$list.on("click", "tr[data-name]", (e) => frappe.set_route("spos-transactions", $(e.currentTarget).attr("data-name")));
 		this.$list.on("keydown", "tr[data-name]", (e) => e.key === "Enter" && frappe.set_route("spos-transactions", $(e.currentTarget).attr("data-name")));
-		this.$list.find(".spos-more").on("click", "button", () => this.load(false));
+		this.$list.find(".spos-more").on("click", "button", (e) => {
+			$(e.currentTarget).prop("disabled", true);
+			this.load(false);
+		});
 		this.rows = [];
 		this.S_ready = true;
 	}
@@ -76,10 +79,8 @@ class SposTransactions {
 
 	async load(reset) {
 		const S = this.S;
-		if (reset) {
-			this.start = 0;
-			this.rows = [];
-		}
+		// a filter change starts a new sequence: an older, slower page must not land on the new results
+		const seq = reset ? (this.seq = (this.seq || 0) + 1) : this.seq;
 		const $ = (sel) => this.$list.find(sel);
 		const r = await S.get("transactions.search_transactions", {
 			query: $(".spos-q").val(),
@@ -87,11 +88,13 @@ class SposTransactions {
 			is_return: $(".spos-kind").val(),
 			from_date: $(".spos-from").val(),
 			to_date: $(".spos-to").val(),
-			start: this.start,
+			start: reset ? 0 : this.rows.length,
 			page_length: 50,
 		});
-		this.rows = this.rows.concat(r.rows);
-		this.start += r.rows.length;
+		if (seq !== this.seq) return;
+		const have = reset ? [] : this.rows;
+		const seen = new Set(have.map((x) => x.name));
+		this.rows = have.concat(r.rows.filter((x) => !seen.has(x.name)));
 		$(".spos-shown").text(this.rows.length);
 		$(".spos-rows").html(
 			this.rows.length

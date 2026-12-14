@@ -11,6 +11,11 @@ transactions). No endpoint returns credentials. Errors from business sites are r
 Role groups: **SELL** = Administrator, Manager, Cashier, System Manager · **MANAGE** = Administrator, Manager,
 System Manager · **VIEW** = SELL + Auditor.
 
+**Paged lists.** List endpoints take `start` (rows to skip) and `page_length` (clamped to a maximum, 200 unless
+noted) and return `{rows, has_more}`; fetch the next page with `start` = rows received so far. Filters and search
+apply on the server before paging, and every list has a stable order (newest first, then name), so pages never
+overlap or skip a row.
+
 ## `api.pos`
 
 | Endpoint | Method | Roles | Purpose |
@@ -67,24 +72,24 @@ System Manager · **VIEW** = SELL + Auditor.
 
 | Endpoint | Method | Roles | Purpose |
 |---|---|---|---|
-| `search_transactions(query?, status?, from_date?, to_date?, is_return?, start=0, page_length=50)` | GET | VIEW | Cashiers see their own; managers and auditors all. |
+| `search_transactions(query?, status?, from_date?, to_date?, is_return?, start=0, page_length=50)` | GET | VIEW | Paged `{rows, has_more}`. Cashiers see their own; managers and auditors all. |
 | `get_transaction(transaction)` | GET | VIEW + access | Details, batches, payments, `can_retry`, `can_return`; audit log for managers/auditors. |
 | `get_receipt(transaction)` | GET | VIEW + access | Consolidated receipt data. |
 | `retry_failed(transaction)` | POST | MANAGE | Retry only the non-submitted batches (reconciling first). |
-| `recovery_queue()` | GET | MANAGE + Auditor | Failed batches and stuck transactions. |
+| `recovery_queue(section?, start=0, page_length=50)` | GET | MANAGE + Auditor | Without `section`: `can_retry` and the first page of both lists: `batches` (Failed / Submitting) and `transactions` (Partially Completed / Failed / Processing), each with `<list>_more` and `<list>_total`. With `section` = `batches` or `transactions`: that list's page as `{rows, has_more, total}`. |
 
 ## `api.returns`
 
 | Endpoint | Method | Roles | Purpose |
 |---|---|---|---|
-| `find_sales(query?)` | GET | MANAGE | Completed / partially completed sales. |
+| `find_sales(query?, start=0, page_length=30)` | GET | MANAGE | Completed / partially completed sales, paged `{rows, has_more}` (at most 100 a page). |
 | `get_returnable(transaction)` | GET | MANAGE | Lines with sold, returned and still-returnable quantities, and their original invoice. |
 | `create_return(transaction, lines)` | POST | MANAGE | Create a return transaction (`lines: [{original_item, qty}]`); then use `prepare_checkout` / `confirm_checkout` on it. |
 
 ## `api.counters`
 
 Cash drawer sessions. Full table in [cash-counter.md](cash-counter.md#api-sanvidhi_posapicounters):
-`get_terminal_session`, `payment_modes`, `cash_denominations`, `counter_overview`, `get_session` (GET); `open_counter`,
+`get_terminal_session`, `payment_modes`, `cash_denominations`, `counter_overview`, `closed_sessions`, `get_session` (GET); `open_counter`,
 `record_cash_movement`, `close_counter`, `review_session` (POST). `open_counter` and `close_counter` take a
 denomination count (`denominations: [{currency_type, denomination, quantity}]`), not a typed total.
 

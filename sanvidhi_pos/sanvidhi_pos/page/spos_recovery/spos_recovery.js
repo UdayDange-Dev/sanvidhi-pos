@@ -29,51 +29,90 @@ class SposRecovery {
 			<div class="spos-txns"></div>
 			<div class="spos-batches"></div>
 		</div>`).appendTo(page.main);
+		this.PAGE = 50;
 		this.$body.on("click", ".spos-retry", (e) => this.retry($(e.currentTarget).attr("data-name")));
+		this.$body.on("click", ".spos-txns .spos-load-more", (e) => this.more("transactions", $(e.currentTarget)));
+		this.$body.on("click", ".spos-batches .spos-load-more", (e) => this.more("batches", $(e.currentTarget)));
 		this.$body.on("click", "tr[data-txn] td:not(.spos-actions-cell)", (e) => frappe.set_route("spos-transactions", $(e.currentTarget).closest("tr").attr("data-txn")));
 		this.$body.on("keydown", "tr[data-txn]", (e) => e.key === "Enter" && frappe.set_route("spos-transactions", $(e.currentTarget).attr("data-txn")));
 		this.load();
 	}
 
+	// First page of both lists; "Load more" fetches the next page of one list from the server.
 	async load() {
 		const S = this.S;
-		if (this.loading) return;
-		this.loading = true;
-		let r;
+		const seq = (this.seq = (this.seq || 0) + 1);
+		const r = await S.get("transactions.recovery_queue", { page_length: this.PAGE });
+		if (seq !== this.seq) return; // a newer refresh is on its way
+		this.can_retry = r.can_retry;
+		this.lists = {
+			transactions: { rows: r.transactions, more: r.transactions_more, total: r.transactions_total },
+			batches: { rows: r.batches, more: r.batches_more, total: r.batches_total },
+		};
+		this.render("transactions");
+		this.render("batches");
+	}
+
+	async more(section, $btn) {
+		const S = this.S;
+		const list = this.lists[section];
+		const seq = this.seq;
+		$btn.prop("disabled", true);
 		try {
-			r = await S.get("transactions.recovery_queue");
+			const r = await S.get("transactions.recovery_queue", { section, start: list.rows.length, page_length: this.PAGE });
+			if (seq !== this.seq) return; // the lists were refreshed meanwhile
+			// rows can move between pages while the queue changes (a retry succeeds): never show one twice
+			const seen = new Set(list.rows.map((x) => x.name));
+			list.rows = list.rows.concat(r.rows.filter((x) => !seen.has(x.name)));
+			list.more = r.has_more;
+			list.total = r.total;
+			this.render(section);
 		} finally {
-			this.loading = false;
+			$btn.prop("disabled", false);
 		}
-		const txns = r.transactions;
-		this.$body.find(".spos-txns").html(S.panel({
-			title: __("Transactions needing attention"), count: txns.length, count_state: txns.length ? "alert" : "info",
-			body: txns.length
-				? S.table({
-					cols: [{ label: __("Transaction") }, { label: __("Date") }, { label: __("Customer") }, { label: __("Invoices created") },
-						{ label: __("Problem") }, { label: __("Status") }, { label: "", cls: "text-right spos-actions-cell" }],
-					min: 740,
-					row_attr: (i) => `class="spos-click" tabindex="0" data-txn="${S.esc(txns[i].name)}"`,
-					rows: txns.map((t) => [
-						`<b>${S.esc(t.name)}</b>${t.is_return ? ` <span class="spos-muted">${__("return")}</span>` : ""}`,
-						S.datetime(t.posting_datetime),
-						S.esc(t.customer_name || __("Walk-in")),
-						S.esc(t.invoice_references || "—"),
-						`<span class="spos-error-text">${S.esc(t.last_error || "—")}</span>`,
-						S.indicator(t.status),
-						r.can_retry && t.status !== "Processing" ? `<button class="btn btn-xs btn-primary spos-retry" data-name="${S.esc(t.name)}">${__("Retry failed")}</button>` : "",
-					]),
-				})
-				: S.empty_state(__("Nothing to recover. Every transaction is complete."), "check"),
-		}));
-		const batches = r.batches;
+	}
+
+	more_html(list) {
+		return list.more
+			? `<div class="spos-panel-foot"><span class="spos-muted">${__("{0} of {1} shown", [list.rows.length, list.total])}</span>
+				<button class="btn btn-default btn-sm spos-load-more">${__("Load more")}</button></div>`
+			: "";
+	}
+
+	render(section) {
+		const S = this.S;
+		const r = { can_retry: this.can_retry };
+		const list = this.lists[section];
+		if (section === "transactions") {
+			const txns = list.rows;
+			this.$body.find(".spos-txns").html(S.panel({
+				title: __("Transactions needing attention"), count: list.total, count_state: list.total ? "alert" : "info",
+				body: txns.length
+					? S.table({
+						cols: [{ label: __("Transaction") }, { label: __("Date") }, { label: __("Customer") }, { label: __("Invoices created") },
+							{ label: __("Problem") }, { label: __("Status") }, { label: "", cls: "text-right spos-actions-cell" }],
+						row_attr: (i) => `class="spos-click" tabindex="0" data-txn="${S.esc(txns[i].name)}"`,
+						rows: txns.map((t) => [
+							`<b>${S.esc(t.name)}</b>${t.is_return ? ` <span class="spos-muted">${__("return")}</span>` : ""}`,
+							S.datetime(t.posting_datetime),
+							S.esc(t.customer_name || __("Walk-in")),
+							S.esc(t.invoice_references || "—"),
+							`<span class="spos-error-text">${S.esc(t.last_error || "—")}</span>`,
+							S.indicator(t.status),
+							r.can_retry && t.status !== "Processing" ? `<button class="btn btn-xs btn-primary spos-retry" data-name="${S.esc(t.name)}">${__("Retry failed")}</button>` : "",
+						]),
+					}) + this.more_html(list)
+					: S.empty_state(__("Nothing to recover. Every transaction is complete."), "check"),
+			}));
+			return;
+		}
+		const batches = list.rows;
 		this.$body.find(".spos-batches").html(S.panel({
-			title: __("Failed or in-progress invoice operations"), count: batches.length, count_state: batches.length ? "alert" : "info",
+			title: __("Failed or in-progress invoice operations"), count: list.total, count_state: list.total ? "alert" : "info",
 			body: batches.length
 				? S.table({
 					cols: [{ label: __("Batch") }, { label: __("Business") }, { label: __("Type") }, { label: __("Remote invoice") }, { label: __("Error") },
 						{ label: __("Attempts"), cls: "text-right" }, { label: __("Next automatic retry") }, { label: __("Status") }],
-					min: 960,
 					row_attr: (i) => `class="spos-click" tabindex="0" data-txn="${S.esc(batches[i].transaction)}"`,
 					rows: batches.map((b) => [
 						`<b>${S.esc(b.name)}</b>`,
@@ -85,7 +124,7 @@ class SposRecovery {
 						b.next_retry_on ? S.datetime(b.next_retry_on) : `<span class="spos-muted">${__("manual")}</span>`,
 						S.indicator(b.status),
 					]),
-				})
+				}) + this.more_html(list)
 				: S.empty_state(__("No failed invoice operations."), "check"),
 		}));
 	}
