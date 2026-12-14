@@ -84,8 +84,9 @@ System Manager · **VIEW** = SELL + Auditor.
 ## `api.counters`
 
 Cash drawer sessions. Full table in [cash-counter.md](cash-counter.md#api-sanvidhi_posapicounters):
-`get_terminal_session`, `payment_modes`, `counter_overview`, `get_session` (GET); `open_counter`,
-`record_cash_movement`, `close_counter`, `review_session` (POST).
+`get_terminal_session`, `payment_modes`, `cash_denominations`, `counter_overview`, `get_session` (GET); `open_counter`,
+`record_cash_movement`, `close_counter`, `review_session` (POST). `open_counter` and `close_counter` take a
+denomination count (`denominations: [{currency_type, denomination, quantity}]`), not a typed total.
 
 ## Realtime
 

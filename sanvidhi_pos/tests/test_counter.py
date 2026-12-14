@@ -9,6 +9,7 @@ from frappe.utils import flt
 from sanvidhi_pos.services import checkout_service, counter_service, payment_service, retry_service, return_service
 from sanvidhi_pos.services.cart_service import save_cart
 from sanvidhi_pos.tests.utils import ASFSL, AUDITOR, CASHIER, MANAGER, NOBODY, OTHER_CASHIER, PROFILE, SAI, SanvidhiTestCase
+from sanvidhi_pos.utils import denominations as cash_count
 from sanvidhi_pos.utils.exceptions import InvalidStateError, SanvidhiPOSError
 
 CASH = "SPOS Test Cash"
@@ -17,6 +18,18 @@ T1 = "SPOS-T1"
 T2 = "SPOS-T2"
 SESSION = "Sanvidhi POS Counter Session"
 MOVEMENT = "Sanvidhi POS Cash Movement"
+
+
+def counted(amount):
+	"""A cashier's count of `amount` (whole rupees): largest notes first, then coins."""
+	left = int(round(amount))
+	assert abs(amount - left) < 0.001, amount
+	rows = []
+	for den in cash_count.active():
+		qty, left = divmod(left, int(den["denomination"]))
+		rows.append({"currency_type": den["currency_type"], "denomination": den["denomination"], "quantity": qty})
+	assert left == 0
+	return rows
 
 
 class CounterTestCase(SanvidhiTestCase):
@@ -39,7 +52,7 @@ class CounterTestCase(SanvidhiTestCase):
 
 	def open(self, user=CASHIER, terminal=T1, cash=1000):
 		frappe.set_user(user)
-		return counter_service.open_session(terminal, cash, "Morning float")
+		return counter_service.open_session(terminal, counted(cash), "Morning float")
 
 	def sale(self, user=CASHIER, terminal=T1, lines=None):
 		"""ASFSL SEED-001 x2 = 200 + 18% tax (fake site) = 236."""
@@ -69,10 +82,12 @@ class TestCounterSessions(CounterTestCase):
 		frappe.set_user(CASHIER)
 		for bad in (-1, "abc"):
 			with self.subTest(bad=bad), self.assertRaises(SanvidhiPOSError):
-				counter_service.open_session(T1, bad)
+				counter_service.open_session(T1, [{"currency_type": "Note", "denomination": 100, "quantity": bad}])
+		with self.assertRaises(SanvidhiPOSError):  # a count is required
+			counter_service.open_session(T1, None)
 		frappe.db.set_value("Sanvidhi POS Terminal", T2, "enabled", 0)
 		with self.assertRaises(SanvidhiPOSError):
-			counter_service.open_session(T2, 100)
+			counter_service.open_session(T2, counted(100))
 
 	def test_duplicate_active_session_prevented(self):
 		self.open()
@@ -225,8 +240,8 @@ class TestClosing(CounterTestCase):
 		expected = 1000 + 236 + 100 - 50
 		self.assertEqual(self.fig(s.name)["expected_cash"], expected)
 		with self.assertRaises(SanvidhiPOSError):  # a difference needs an explanation
-			counter_service.close_session(s.name, expected - 10)
-		closed = counter_service.close_session(s.name, expected - 10, "Short by 10, coin miscount")
+			counter_service.close_session(s.name, counted(expected - 10))
+		closed = counter_service.close_session(s.name, counted(expected - 10), "Short by 10, coin miscount")
 		self.assertEqual((closed.status, closed.docstatus, closed.review_status), ("Closed", 1, "Pending Review"))
 		self.assertEqual(flt(closed.expected_cash), expected)
 		self.assertEqual(flt(closed.counted_cash), expected - 10)
@@ -239,7 +254,7 @@ class TestClosing(CounterTestCase):
 
 	def test_balanced_close_needs_no_note(self):
 		s, _txn = self._busy_session()
-		closed = counter_service.close_session(s.name, 1286)
+		closed = counter_service.close_session(s.name, counted(1286))
 		self.assertEqual(flt(closed.variance), 0)
 
 	def test_close_blocked_by_checkout_in_progress(self):
@@ -248,17 +263,17 @@ class TestClosing(CounterTestCase):
 		txn = save_cart(PROFILE, [{"site_connection": ASFSL, "item_code": "SEED-001", "qty": 1}], terminal=T1)
 		checkout_service.prepare(txn.name)  # Pending
 		with self.assertRaises(InvalidStateError):
-			counter_service.close_session(s.name, 1000)
+			counter_service.close_session(s.name, counted(1000))
 		checkout_service.cancel(txn.name)
-		self.assertEqual(counter_service.close_session(s.name, 1000).status, "Closed")
+		self.assertEqual(counter_service.close_session(s.name, counted(1000)).status, "Closed")
 
 	def test_closed_session_is_immutable(self):
 		s, txn = self._busy_session()
-		counter_service.close_session(s.name, 1286)
+		counter_service.close_session(s.name, counted(1286))
 		with self.assertRaises(InvalidStateError):
 			counter_service.record_movement(s.name, "Cash In", 10, "Late cash")
 		with self.assertRaises(InvalidStateError):
-			counter_service.close_session(s.name, 1286)
+			counter_service.close_session(s.name, counted(1286))
 		with self.assertRaises(InvalidStateError):  # payments counted in a closed drawer cannot be replaced
 			self.pay(txn.name, [{"mode_of_payment": CASH, "amount": 1}])
 
@@ -281,7 +296,7 @@ class TestClosing(CounterTestCase):
 
 	def test_corrections_are_adjustment_records(self):
 		s, _txn = self._busy_session()
-		counter_service.close_session(s.name, 1276, "Short 10")
+		counter_service.close_session(s.name, counted(1276), "Short 10")
 		frappe.set_user(CASHIER)
 		with self.assertRaises(frappe.PermissionError):
 			counter_service.record_movement(s.name, "Adjustment", -10, "Counting correction")
@@ -302,15 +317,15 @@ class TestCounterPermissions(CounterTestCase):
 		for user in (AUDITOR, NOBODY):
 			frappe.set_user(user)
 			with self.subTest(user=user), self.assertRaises(frappe.PermissionError):
-				counter_service.open_session(T2, 10)
+				counter_service.open_session(T2, counted(10))
 			with self.subTest(user=user), self.assertRaises(frappe.PermissionError):
 				counter_service.record_movement(s.name, "Cash In", 10, "x")
 		frappe.set_user(AUDITOR)
 		self.assertEqual(counter_service.session_view(s.name)["session"]["name"], s.name)  # read-only view
 		with self.assertRaises(frappe.PermissionError):
-			counter_service.close_session(s.name, 1000)
+			counter_service.close_session(s.name, counted(1000))
 		frappe.set_user(OTHER_CASHIER)
-		for fn in (lambda: counter_service.session_view(s.name), lambda: counter_service.close_session(s.name, 1000),
+		for fn in (lambda: counter_service.session_view(s.name), lambda: counter_service.close_session(s.name, counted(1000)),
 			lambda: counter_service.record_movement(s.name, "Cash In", 1, "x")):
 			with self.assertRaises(frappe.PermissionError):
 				fn()
@@ -336,7 +351,7 @@ class TestCounterPermissions(CounterTestCase):
 		self.assertEqual((move.recorded_by, move.counter_session, move.movement_type, move.reason, move.reference_no),
 			(CASHIER, s.name, "Cash Out", "Petty cash expense", "BILL-1"))
 		self.assertTrue(move.posting_datetime)
-		counter_service.close_session(s.name, 980)
+		counter_service.close_session(s.name, counted(980))
 		ops = frappe.get_all("Sanvidhi Operation Log", filters={"transaction_ref": s.name}, pluck="operation", order_by="creation asc")
 		self.assertEqual(ops, ["Counter Opened", "Cash Out", "Counter Closed"])
 		self.assertTrue(frappe.get_meta(SESSION).track_changes and frappe.get_meta(MOVEMENT).track_changes)
@@ -368,7 +383,7 @@ class TestMultipleCounters(CounterTestCase):
 		self.assertEqual(status["status"], "Partially Completed")
 		self.pay(txn.name, [{"mode_of_payment": CASH, "amount": 118, "intended_site": ASFSL}])
 		self.assertEqual(self.fig(s.name)["cash_sales"], 118)  # partially completed sale cash is in the drawer
-		closed = counter_service.close_session(s.name, 118)
+		closed = counter_service.close_session(s.name, counted(118))
 		frappe.set_user(MANAGER)
 		self.assertEqual(retry_service.retry_transaction(txn.name)["status"], "Completed")
 		after = frappe.get_doc(SESSION, s.name)

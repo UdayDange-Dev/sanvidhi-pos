@@ -15,12 +15,16 @@ This is drawer tracking at the counter, not accounting and not settlement betwee
 
     Expected closing cash = opening + cash sales + cash in - cash out - cash refunds (+ manager adjustments)
     Variance              = counted - expected
+
+Opening and counted cash are never typed as totals: the cashier counts notes and coins, and the total is
+calculated here from the denomination count (`utils/denominations.py`).
 """
 
 import frappe
 from frappe import _
 from frappe.utils import flt, now_datetime
 
+from sanvidhi_pos.utils import denominations as cash_count
 from sanvidhi_pos.utils.audit import log_operation
 from sanvidhi_pos.utils.db import commit
 from sanvidhi_pos.utils.exceptions import InvalidStateError, SanvidhiPOSError
@@ -241,14 +245,21 @@ def compute(session_name: str) -> dict:
 # ------------------------------------------------------------------------------------ actions
 
 
-def open_session(terminal: str, opening_cash, opening_notes: str | None = None) -> "frappe.model.document.Document":
+def variance_status(variance) -> str:
+	v = flt(variance, 2)
+	return "Cash Matched" if abs(v) < 0.005 else "Cash Short" if v < 0 else "Cash Excess"
+
+
+def open_session(terminal: str, denominations, opening_notes: str | None = None, opening_cash=None) -> "frappe.model.document.Document":
+	"""Open a drawer. `denominations`: the counted notes and coins; their total is the opening cash.
+	`opening_cash`, if sent, is only checked against that total."""
 	require_roles(SELL_ROLES)
 	term = frappe.db.get_value(TERMINAL, terminal, ["name", "enabled", "pos_profile", "allow_multiple_sessions", "terminal_name"], as_dict=True, for_update=True)
 	if not term or not term.enabled:
 		raise SanvidhiPOSError(_("POS Counter {0} is not available.").format(terminal or ""))
 	if not frappe.db.get_value("Sanvidhi POS Profile", term.pos_profile, "enabled") or not can_use_profile(term.pos_profile):
 		frappe.throw(_("You are not assigned to POS counter {0}.").format(term.terminal_name), frappe.PermissionError)
-	amount = _amount(opening_cash)
+	rows, amount = cash_count.count(denominations, opening_cash)
 	user = frappe.session.user
 
 	if open_sessions(cashier=user, terminal=terminal):
@@ -268,11 +279,12 @@ def open_session(terminal: str, opening_cash, opening_notes: str | None = None) 
 		"currency": drawer_currency(),
 		"opening_datetime": now_datetime(),
 		"opening_cash": amount,
+		"opening_denominations": rows,
 		"opening_notes": clean_text(opening_notes, 1000) or None,
 	})
 	doc.flags.from_counter_service = True
 	doc.insert(ignore_permissions=True)
-	log_operation("Counter Opened", "Info", transaction=doc.name, message=f"{terminal} opening {amount} {doc.currency}")
+	log_operation("Counter Opened", "Info", transaction=doc.name, message=f"{terminal} opening {amount} {doc.currency} (counted by denomination)")
 	commit()
 	return doc
 
@@ -342,13 +354,15 @@ def record_movement(session: str, movement_type: str, amount, reason: str, refer
 	return move
 
 
-def close_session(session: str, counted_cash, closing_notes: str | None = None) -> "frappe.model.document.Document":
+def close_session(session: str, denominations, closing_notes: str | None = None, counted_cash=None) -> "frappe.model.document.Document":
+	"""Close a drawer. `denominations`: the notes and coins counted now; their total is the actual cash.
+	Expected cash comes only from the session's ledger (`compute`); nothing is adjusted to hide a variance."""
 	require_roles(SELL_ROLES)
 	doc = _get_session(session, for_update=True)
 	require_session_access(doc, write=True)
 	if doc.status != "Open" or doc.docstatus != 0:
 		raise InvalidStateError(_("Counter session {0} is already closed.").format(doc.name))
-	counted = _amount(counted_cash)
+	rows, counted = cash_count.count(denominations, counted_cash)
 	figures = compute(doc.name)
 	if figures["blocking_transactions"]:
 		raise InvalidStateError(_("Finish or cancel these checkouts before closing the counter: {0}").format(", ".join(figures["blocking_transactions"])))
@@ -361,7 +375,9 @@ def close_session(session: str, counted_cash, closing_notes: str | None = None) 
 	doc.flags.from_counter_service = True
 	doc.update({k: figures[k] for k in ("cash_sales", "cash_in", "cash_out", "cash_refunds", "adjustments", "expected_cash", "non_cash_total", "sale_count")})
 	doc.counted_cash = counted
+	doc.set("closing_denominations", rows)
 	doc.variance = variance
+	doc.variance_status = variance_status(variance)
 	doc.adjusted_variance = variance
 	doc.post_close_adjustments = 0
 	doc.closing_notes = notes
@@ -397,6 +413,10 @@ def review_session(session: str, review_notes: str | None = None) -> "frappe.mod
 # ------------------------------------------------------------------------------------ read models
 
 
+def _count_rows(rows) -> list[dict]:
+	return [{"currency_type": r.currency_type, "denomination": flt(r.denomination), "quantity": r.quantity, "amount": flt(r.amount)} for r in rows]
+
+
 def session_view(name: str) -> dict:
 	doc = _get_session(name)
 	require_session_access(doc)
@@ -424,8 +444,11 @@ def session_view(name: str) -> dict:
 		order_by="posting_datetime asc")
 	return {
 		"session": {k: doc.get(k) for k in ("name", "terminal", "pos_profile", "cashier", "status", "currency", "opening_datetime",
-			"opening_notes", "closing_datetime", "closed_by", "counted_cash", "variance", "adjusted_variance", "closing_notes",
-			"review_status", "reviewed_by", "reviewed_on", "review_notes")},
+			"opening_notes", "closing_datetime", "closed_by", "counted_cash", "variance", "variance_status", "adjusted_variance",
+			"closing_notes", "review_status", "reviewed_by", "reviewed_on", "review_notes")},
+		"opening_denominations": _count_rows(doc.opening_denominations),
+		"closing_denominations": _count_rows(doc.closing_denominations),
+		"denominations": cash_count.active() if doc.status == "Open" else [],
 		"terminal_name": frappe.db.get_value(TERMINAL, doc.terminal, "terminal_name"),
 		"cashier_name": frappe.utils.get_fullname(doc.cashier),
 		"summary": summary,

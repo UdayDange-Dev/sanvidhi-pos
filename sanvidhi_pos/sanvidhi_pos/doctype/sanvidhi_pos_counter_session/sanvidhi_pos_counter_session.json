@@ -20,6 +20,7 @@
   "opening_cash",
   "cb_open",
   "opening_notes",
+  "opening_denominations",
   "sb_close",
   "cash_sales",
   "cash_in",
@@ -30,12 +31,14 @@
   "cb_close",
   "counted_cash",
   "variance",
+  "variance_status",
   "non_cash_total",
   "sale_count",
   "closing_datetime",
   "closed_by",
   "sb_close2",
   "closing_notes",
+  "closing_denominations",
   "cash_by_business",
   "sb_review",
   "post_close_adjustments",
@@ -120,6 +123,7 @@
    "read_only": 1
   },
   {
+   "description": "Total of the opening count.",
    "fieldname": "opening_cash",
    "fieldtype": "Currency",
    "label": "Opening Cash (Float)",
@@ -134,6 +138,14 @@
    "fieldname": "opening_notes",
    "fieldtype": "Small Text",
    "label": "Opening Notes",
+   "read_only": 1
+  },
+  {
+   "description": "Notes and coins counted at opening. Their total is the opening cash.",
+   "fieldname": "opening_denominations",
+   "fieldtype": "Table",
+   "label": "Opening Count",
+   "options": "Sanvidhi Denomination Count",
    "read_only": 1
   },
   {
@@ -189,6 +201,7 @@
    "fieldtype": "Column Break"
   },
   {
+   "description": "Total of the closing count.",
    "fieldname": "counted_cash",
    "fieldtype": "Currency",
    "label": "Actual Counted Cash",
@@ -201,6 +214,15 @@
    "fieldtype": "Currency",
    "label": "Cash Difference (Variance)",
    "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "variance_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Cash Result",
+   "options": "\nCash Matched\nCash Short\nCash Excess",
    "read_only": 1
   },
   {
@@ -237,6 +259,14 @@
    "fieldname": "closing_notes",
    "fieldtype": "Small Text",
    "label": "Closing Notes",
+   "read_only": 1
+  },
+  {
+   "description": "Notes and coins counted at closing. Their total is the actual counted cash.",
+   "fieldname": "closing_denominations",
+   "fieldtype": "Table",
+   "label": "Closing Count",
+   "options": "Sanvidhi Denomination Count",
    "read_only": 1
   },
   {
@@ -310,7 +340,7 @@
  "is_submittable": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-14 12:00:00.000000",
+ "modified": "2026-12-14 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS Counter Session",

@@ -4,7 +4,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint
+from frappe.utils import cint, flt
 
 from sanvidhi_pos.utils.validators import HOST_RE
 
@@ -28,6 +28,19 @@ class SanvidhiPOSSettings(Document):
 				frappe.throw(_("Trusted host {0} is listed twice.").format(host))
 			seen.add(host)
 			row.host = host
+
+		seen_denominations = set()
+		for row in self.cash_denominations:
+			value = flt(row.denomination, 2)
+			if value <= 0:
+				frappe.throw(_("Row {0}: a cash denomination must be greater than zero.").format(row.idx))
+			key = (row.currency_type, value)
+			if key in seen_denominations:
+				frappe.throw(_("Row {0}: {1} {2} is listed twice.").format(row.idx, value, _(row.currency_type)))
+			seen_denominations.add(key)
+			row.denomination = value
+		if self.cash_denominations and not any(row.enabled for row in self.cash_denominations):
+			frappe.throw(_("Enable at least one cash denomination."))
 
 		if self.allow_insecure_http_for_trusted_hosts and not frappe.conf.developer_mode:
 			frappe.msgprint(_("Plain HTTP is ignored on this site because developer mode is off."), indicator="orange")

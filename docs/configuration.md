@@ -27,6 +27,7 @@ warehouses, price lists, taxes or credentials is in code.
 | Allow plain HTTP for trusted hosts | off | Development only; also requires developer mode. |
 | Cashier Cash Out Limit | 0 | Largest single cash out a cashier may record; 0 = managers only. See [cash-counter.md](cash-counter.md). |
 | Variance Tolerance | 0 | Closing variances within this amount are not flagged as discrepancies. |
+| Cash Denominations | Indian notes ₹500–₹10, coins ₹20–₹1 | Notes and coins cashiers count at opening and closing. Add ₹2000 as a Note row for legacy notes. See [cash-counter.md](cash-counter.md#denomination-counting). |
 
 ## Site Connections
 

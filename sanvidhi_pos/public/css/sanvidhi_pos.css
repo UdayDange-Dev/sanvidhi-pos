@@ -183,3 +183,43 @@
 	.spos-actions { grid-template-columns: 1fr 1fr; }
 	.spos-actions .spos-checkout-btn { grid-column: 1 / -1; }
 }
+
+/* ---------------------------------------------------------------- denomination counting */
+/* The grid sizes itself to its own box (container query), not the window: in the close dialog it has
+   only half the dialog width, so notes and coins stack in one column when two would not fit. */
+.spos-count { container-type: inline-size; }
+.spos-count-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px 20px; }
+@container (min-width: 740px) {
+	.spos-count-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+.spos-count-title { font-weight: 600; color: var(--text-muted); font-size: var(--text-sm); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 6px; }
+.spos-count-row { display: grid; grid-template-columns: minmax(84px, 1fr) auto minmax(92px, 1fr); align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--border-color); }
+.spos-count-row.is-filled .spos-count-amount { color: var(--text-color); font-weight: 600; }
+.spos-count-row.has-error .spos-count-input { border-color: var(--red-500); box-shadow: 0 0 0 2px var(--red-100); }
+.spos-count-den { display: flex; align-items: center; gap: 8px; font-size: 16px; white-space: nowrap; }
+.spos-count-badge { display: inline-block; min-width: 40px; text-align: center; font-size: 11px; font-weight: 600; border-radius: 10px; padding: 1px 6px; }
+.spos-count-badge.is-note { background: var(--green-100); color: var(--green-700); }
+.spos-count-badge.is-coin { background: var(--orange-100); color: var(--orange-700); }
+.spos-count-qty { display: flex; align-items: center; gap: 4px; }
+.spos-count-qty .spos-count-input { width: 72px; height: 40px; text-align: center; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; padding: 4px; }
+.spos-count-step { width: 40px; height: 40px; padding: 0; font-size: 20px; line-height: 1; }
+.spos-count-amount { text-align: right; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.spos-count-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding-top: 10px; border-top: 2px solid var(--border-color); }
+.spos-count-total { display: flex; align-items: baseline; gap: 10px; font-size: 15px; }
+.spos-count-total-value { font-size: 24px; font-variant-numeric: tabular-nums; }
+.spos-count-error { margin-top: 6px; min-height: 1em; }
+.spos-close-summary tr.is-total td { font-size: 15px; border-top: 2px solid var(--border-color); }
+.spos-close-summary td.text-right { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.spos-count-views { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-top: 16px; }
+.spos-count-view h6 { margin-bottom: 6px; }
+@media (max-width: 991px) {
+	.spos-count-dialog .modal-body .section-body > .form-column { flex: 0 0 100%; max-width: 100%; }
+}
+@media (max-width: 640px) {
+	.spos-count-views { grid-template-columns: minmax(0, 1fr); }
+	.spos-count-row { grid-template-columns: minmax(90px, 1fr) auto minmax(72px, 1fr); gap: 6px; }
+	.spos-count-amount { font-size: 13px; }
+	.spos-count-qty .spos-count-input { width: 60px; height: 44px; }
+	.spos-count-step { width: 44px; height: 44px; }
+	.spos-count-dialog .modal-dialog { margin: 6px; }
+}

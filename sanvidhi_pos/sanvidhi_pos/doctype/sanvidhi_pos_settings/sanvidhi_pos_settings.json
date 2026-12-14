@@ -17,6 +17,8 @@
   "cashier_cash_out_limit",
   "cb_cash",
   "variance_tolerance",
+  "sb_denominations",
+  "cash_denominations",
   "sb_network",
   "allow_insecure_http_for_trusted_hosts",
   "trusted_hosts"
@@ -101,6 +103,18 @@
    "fieldname": "variance_tolerance",
    "fieldtype": "Currency",
    "label": "Cash Variance Tolerance"
+  },
+  {
+   "fieldname": "sb_denominations",
+   "fieldtype": "Section Break",
+   "label": "Cash Denominations"
+  },
+  {
+   "description": "Notes and coins counted when a POS counter is opened and closed. A ₹20 or ₹10 can be both a note and a coin. Disable a denomination instead of deleting it; add legacy notes such as ₹2000 only if still accepted.",
+   "fieldname": "cash_denominations",
+   "fieldtype": "Table",
+   "label": "Cash Denominations",
+   "options": "Sanvidhi Cash Denomination"
   }
  ],
  "grid_page_length": 50,
@@ -108,7 +122,7 @@
  "issingle": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-14 00:40:05.604461",
+ "modified": "2026-12-14 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS Settings",

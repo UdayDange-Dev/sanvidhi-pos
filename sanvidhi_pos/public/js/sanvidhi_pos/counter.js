@@ -17,8 +17,99 @@
 	function variance_html(value, currency) {
 		const v = flt(value);
 		const cls = Math.abs(v) < 0.005 ? "spos-variance-zero" : v < 0 ? "spos-variance-neg" : "spos-variance-pos";
-		const label = Math.abs(v) < 0.005 ? __("Balanced") : v < 0 ? __("Short") : __("Over");
+		const label = Math.abs(v) < 0.005 ? __("Cash Matched") : v < 0 ? __("Cash Short") : __("Cash Excess");
 		return `<span class="${cls}">${m(v, currency)} · ${esc(label)}</span>`;
+	}
+
+	// ------------------------------------------------------------------ denomination counting
+	// The browser shows running totals for the cashier; the server recalculates every total.
+
+	const den_key = (r) => `${r.currency_type}:${flt(r.denomination)}`;
+	const den_label = (r) => `₹${format_number(r.denomination, null, flt(r.denomination) % 1 ? 2 : 0)}`;
+
+	function load_denominations(list) {
+		return list && list.length ? Promise.resolve(list) : S.get("counters.cash_denominations");
+	}
+
+	function count_grid($wrapper, denominations, currency, on_change) {
+		const rows = denominations.map((r) => ({ ...r, quantity: 0 }));
+		const section = (type, title) => {
+			const items = rows.filter((r) => r.currency_type === type);
+			if (!items.length) return "";
+			return `<div class="spos-count-section"><div class="spos-count-title">${esc(title)}</div>
+				${items.map((r) => `<div class="spos-count-row" data-key="${esc(den_key(r))}">
+					<div class="spos-count-den"><span class="spos-count-badge is-${type.toLowerCase()}">${esc(__(type))}</span><b>${esc(den_label(r))}</b></div>
+					<div class="spos-count-qty">
+						<button type="button" class="btn btn-default spos-count-step" data-step="-1" aria-label="${esc(__("Less"))}">−</button>
+						<input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" class="form-control spos-count-input" value="0"
+							aria-label="${esc(__("Quantity of {0} {1}", [den_label(r), __(type)]))}">
+						<button type="button" class="btn btn-default spos-count-step" data-step="1" aria-label="${esc(__("More"))}">+</button>
+					</div>
+					<div class="spos-count-amount">${m(0, currency)}</div>
+				</div>`).join("")}</div>`;
+		};
+		$wrapper.html(`<div class="spos-count">
+			<div class="spos-count-grid">${section("Note", __("Notes"))}${section("Coin", __("Coins"))}</div>
+			<div class="spos-count-foot">
+				<button type="button" class="btn btn-default btn-sm spos-count-clear">${__("Clear")}</button>
+				<div class="spos-count-total"><span>${__("Total counted")}</span><b class="spos-count-total-value">${m(0, currency)}</b></div>
+			</div>
+			<div class="spos-count-error spos-error-text"></div></div>`);
+
+		const parse = (text) => (/^\d{1,6}$/.test(String(text).trim()) ? parseInt(String(text).trim(), 10) : null);
+		const state = { valid: true, total: 0 };
+		const refresh = () => {
+			let total = 0;
+			let bad = [];
+			rows.forEach((r) => {
+				const $row = $wrapper.find(`.spos-count-row[data-key="${den_key(r)}"]`);
+				const raw = $row.find(".spos-count-input").val();
+				const qty = raw === "" ? 0 : parse(raw);
+				$row.toggleClass("has-error", qty === null);
+				if (qty === null) bad.push(den_label(r));
+				r.quantity = qty || 0;
+				const amount = flt(r.denomination) * r.quantity;
+				total += amount;
+				$row.find(".spos-count-amount").html(m(amount, currency));
+				$row.toggleClass("is-filled", r.quantity > 0);
+			});
+			state.valid = !bad.length;
+			state.total = flt(total, 2);
+			$wrapper.find(".spos-count-total-value").html(m(state.total, currency));
+			$wrapper.find(".spos-count-error").text(bad.length ? __("Enter whole numbers only (0 or more) for: {0}", [bad.join(", ")]) : "");
+			on_change && on_change(state);
+		};
+		$wrapper.on("input", ".spos-count-input", refresh);
+		$wrapper.on("focus", ".spos-count-input", (e) => e.currentTarget.select());
+		$wrapper.on("click", ".spos-count-step", (e) => {
+			const $input = $(e.currentTarget).closest(".spos-count-qty").find(".spos-count-input");
+			const qty = parse($input.val()) || 0;
+			$input.val(Math.max(0, qty + parseInt($(e.currentTarget).attr("data-step"), 10)));
+			refresh();
+		});
+		$wrapper.on("click", ".spos-count-clear", () => {
+			$wrapper.find(".spos-count-input").val(0);
+			refresh();
+		});
+		refresh();
+		return {
+			state,
+			rows: () => rows.map((r) => ({ currency_type: r.currency_type, denomination: r.denomination, quantity: r.quantity })),
+			focus: () => $wrapper.find(".spos-count-input").first().trigger("focus"),
+		};
+	}
+
+	function count_table(rows, currency, title) {
+		if (!(rows || []).length) return "";
+		const counted = rows.filter((r) => r.quantity);
+		const total = rows.reduce((a, r) => a + flt(r.amount), 0);
+		return `<div class="spos-count-view"><h6>${esc(title)}</h6>
+			<div class="spos-table-wrap"><table class="spos-table spos-table-fixed"><colgroup><col style="width:38%"><col style="width:22%"><col style="width:40%"></colgroup>
+			<thead><tr><th>${__("Denomination")}</th><th class="text-right">${__("Quantity")}</th><th class="text-right">${__("Amount")}</th></tr></thead><tbody>
+			${(counted.length ? counted : []).map((r) => `<tr><td><span class="spos-count-badge is-${esc(r.currency_type.toLowerCase())}">${esc(__(r.currency_type))}</span> ${esc(den_label(r))}</td>
+				<td class="text-right">${esc(r.quantity)}</td><td class="text-right">${m(r.amount, currency)}</td></tr>`).join("")}
+			${counted.length ? "" : `<tr><td colspan="3" class="spos-muted">${__("No cash (all quantities zero).")}</td></tr>`}
+			</tbody><tfoot><tr><th>${__("Total")}</th><th></th><th class="text-right">${m(total, currency)}</th></tr></tfoot></table></div></div>`;
 	}
 
 	function figures_html(sum, session) {
@@ -84,41 +175,56 @@
 			<span>${__("Opened")}</span><span>${S.datetime(s.opening_datetime) || "—"}</span>
 			${s.closing_datetime ? `<span>${__("Closed")}</span><span>${S.datetime(s.closing_datetime)} · ${esc(frappe.user.full_name(s.closed_by))}</span>` : ""}
 			${s.opening_notes ? `<span>${__("Opening notes")}</span><span>${esc(s.opening_notes)}</span>` : ""}
+			${s.variance_status ? `<span>${__("Cash result")}</span><span>${variance_html(s.variance, cur)}</span>` : ""}
 			${s.closing_notes ? `<span>${__("Closing notes")}</span><span>${esc(s.closing_notes)}</span>` : ""}
 			${s.reviewed_by ? `<span>${__("Reviewed")}</span><span>${esc(frappe.user.full_name(s.reviewed_by))} · ${S.datetime(s.reviewed_on)}</span>` : ""}
 			${s.review_notes ? `<span>${__("Review notes")}</span><span>${esc(s.review_notes)}</span>` : ""}
 		</div>`;
-		return `${meta}${figures_html(sum, s)}
+		const counts = (v.opening_denominations || []).length || (v.closing_denominations || []).length
+			? `<div class="spos-count-views">${count_table(v.opening_denominations, cur, __("Opening Count"))}${count_table(v.closing_denominations, cur, __("Closing Count"))}</div>`
+			: "";
+		return `${meta}${figures_html(sum, s)}${counts}
 			${warn.length ? `<div class="alert alert-warning" style="margin-top:10px">${warn.map((w) => `<div>${w}</div>`).join("")}</div>` : ""}
 			<h6 style="margin-top:16px">${__("Cash Movements")}</h6>${moves}
 			<h6 style="margin-top:16px">${__("Payments on this Counter")}</h6>${pays}
 			${biz ? `<h6 style="margin-top:16px">${__("Cash by Business")}</h6>${biz}` : ""}`;
 	}
 
-	function open_dialog(terminal, terminal_name, currency) {
+	async function open_dialog(terminal, terminal_name, currency, denominations) {
+		const list = await load_denominations(denominations);
 		return new Promise((resolve) => {
+			let grid;
 			const d = new frappe.ui.Dialog({
 				title: __("Open Counter · {0}", [terminal_name || terminal]),
+				size: "large",
 				fields: [
 					{ fieldtype: "HTML", fieldname: "info" },
-					{ fieldtype: "Currency", fieldname: "opening_cash", label: __("Opening Cash (Float)"), options: currency, reqd: 1, default: 0 },
+					{ fieldtype: "HTML", fieldname: "count" },
 					{ fieldtype: "Small Text", fieldname: "opening_notes", label: __("Opening Notes") },
 				],
 				primary_action_label: __("Open Counter"),
-				primary_action: async (v) => {
-					try {
-						const r = await S.call("counters.open_counter", { terminal, opening_cash: v.opening_cash, opening_notes: v.opening_notes }, { freeze: true });
-						resolve(r);
-						d.hide();
-						frappe.show_alert({ message: __("Counter opened."), indicator: "green" });
-					} catch (e) {
-						/* the server message is already shown */
-					}
+				primary_action: (v) => {
+					if (!grid.state.valid) return frappe.msgprint(__("Correct the quantities first. Only whole numbers (0 or more) are accepted."));
+					frappe.confirm(__("Open {0} with opening cash {1}?", [esc(terminal_name || terminal), m(grid.state.total, currency)]), async () => {
+						try {
+							const r = await S.call("counters.open_counter", {
+								terminal, denominations: grid.rows(), opening_cash: grid.state.total, opening_notes: v.opening_notes,
+							}, { freeze: true });
+							resolve(r);
+							d.hide();
+							frappe.show_alert({ message: __("Counter opened with {0}.", [m(r.summary.opening_cash, currency)]), indicator: "green" });
+						} catch (e) {
+							/* the server message is already shown */
+						}
+					});
 				},
 			});
-			d.fields_dict.info.$wrapper.html(`<div class="spos-note">${__("Count the cash in the drawer and enter it as the opening float. Cashier: {0}. Time: now.", [esc(frappe.session.user_fullname)])}</div>`);
+			d.fields_dict.info.$wrapper.html(`<div class="spos-note">${__("Count every note and coin in the drawer. The total becomes the opening cash. Cashier: {0}.", [esc(frappe.session.user_fullname)])}</div>`);
+			grid = count_grid(d.fields_dict.count.$wrapper, list, currency, (st) => d.get_primary_btn().prop("disabled", !st.valid));
+			d.$wrapper.addClass("spos-count-dialog");
 			d.onhide = () => resolve(null);
 			d.show();
+			setTimeout(() => grid.focus(), 300);
 		});
 	}
 
@@ -164,40 +270,71 @@
 		});
 	}
 
-	function close_dialog(view) {
+	function closing_summary_html(sum, counted, currency) {
+		const row = (label, value, cls = "") => `<tr class="${cls}"><td>${esc(label)}</td><td class="text-right">${value}</td></tr>`;
+		const variance = counted === null ? null : flt(counted - flt(sum.expected_cash), 2);
+		return `<div class="spos-table-wrap"><table class="spos-table spos-close-summary"><thead><tr><th>${__("Description")}</th><th class="text-right">${__("Amount")}</th></tr></thead><tbody>
+			${row(__("Opening Cash"), m(sum.opening_cash, currency))}
+			${row(__("Cash Sales"), "+ " + m(sum.cash_sales, currency))}
+			${row(__("Cash In"), "+ " + m(sum.cash_in, currency))}
+			${row(__("Cash Out"), "− " + m(sum.cash_out, currency))}
+			${row(__("Cash Refunds"), "− " + m(sum.cash_refunds, currency))}
+			${flt(sum.adjustments) ? row(__("Manager Adjustments"), m(sum.adjustments, currency)) : ""}
+			${row(__("Expected Cash"), `<b>${m(sum.expected_cash, currency)}</b>`, "is-total")}
+			${row(__("Actual Counted Cash"), `<b>${counted === null ? "—" : m(counted, currency)}</b>`, "is-total")}
+			${row(__("Difference"), variance === null ? "—" : variance_html(variance, currency), "is-total")}
+			</tbody></table></div>
+			<div class="spos-note">${__("Non-cash payments (UPI, card, bank…) of {0} are not drawer cash and are not part of the expected cash.", [m(sum.non_cash_total, currency)])}</div>`;
+	}
+
+	async function close_dialog(view) {
 		const cur = view.summary.currency || view.session.currency;
+		const list = await load_denominations(view.denominations);
 		return new Promise((resolve) => {
+			let grid;
 			const d = new frappe.ui.Dialog({
 				title: __("Close Counter · {0}", [view.session.name]),
-				size: "large",
+				size: "extra-large",
 				fields: [
+					{ fieldtype: "HTML", fieldname: "warn" },
+					{ fieldtype: "HTML", fieldname: "count" },
+					{ fieldtype: "Column Break" },
 					{ fieldtype: "HTML", fieldname: "summary" },
-					{ fieldtype: "Currency", fieldname: "counted_cash", label: __("Actual Counted Cash"), options: cur, reqd: 1 },
-					{ fieldtype: "HTML", fieldname: "variance" },
 					{ fieldtype: "Small Text", fieldname: "closing_notes", label: __("Closing Notes"), description: __("Required when the counted cash differs from the expected cash.") },
 				],
 				primary_action_label: __("Close Counter"),
-				primary_action: async (v) => {
-					try {
-						const r = await S.call("counters.close_counter", { counter_session: view.session.name, counted_cash: v.counted_cash, closing_notes: v.closing_notes }, { freeze: true });
-						resolve(r);
-						d.hide();
-						frappe.show_alert({ message: __("Counter closed."), indicator: "green" });
-					} catch (e) {
-						/* shown by frappe */
+				primary_action: (v) => {
+					if (!grid.state.valid) return frappe.msgprint(__("Correct the quantities first. Only whole numbers (0 or more) are accepted."));
+					const variance = flt(grid.state.total - flt(view.summary.expected_cash), 2);
+					if (Math.abs(variance) >= 0.005 && !(v.closing_notes || "").trim()) {
+						return frappe.msgprint(__("The counted cash differs from the expected cash ({0}). Add a closing note explaining the difference.", [variance_html(variance, cur)]));
 					}
+					frappe.confirm(__("Close the counter with counted cash {0}?", [m(grid.state.total, cur)]), async () => {
+						try {
+							const r = await S.call("counters.close_counter", {
+								counter_session: view.session.name, denominations: grid.rows(), counted_cash: grid.state.total, closing_notes: v.closing_notes,
+							}, { freeze: true });
+							resolve(r);
+							d.hide();
+							frappe.show_alert({ message: __("Counter closed: {0}.", [__(r.session.variance_status)]), indicator: r.session.variance_status === "Cash Matched" ? "green" : "orange" });
+						} catch (e) {
+							/* shown by frappe */
+						}
+					});
 				},
 			});
-			d.fields_dict.summary.$wrapper.html(figures_html(view.summary, view.session));
-			const show_variance = () => {
-				const counted = d.get_value("counted_cash");
-				if (counted === undefined || counted === null || counted === "") return d.fields_dict.variance.$wrapper.empty();
-				const variance = flt(counted) - flt(view.summary.expected_cash);
-				d.fields_dict.variance.$wrapper.html(`<div class="spos-note">${__("Variance (counted − expected)")}: ${variance_html(variance, cur)} <span class="spos-muted">${__("final figure is calculated by the server")}</span></div>`);
+			const warn = (view.summary.blocking_transactions || []).length
+				? `<div class="alert alert-warning">${__("Checkouts still in progress: {0}. Finish or cancel them before closing.", [view.summary.blocking_transactions.map(esc).join(", ")])}</div>` : "";
+			d.fields_dict.warn.$wrapper.html(`${warn}<div class="spos-note">${__("Count every note and coin now in the drawer. Do not include UPI, card or other digital payments.")}</div>`);
+			const update = (st) => {
+				d.get_primary_btn().prop("disabled", !st.valid);
+				d.fields_dict.summary.$wrapper.html(closing_summary_html(view.summary, st.valid ? st.total : null, cur));
 			};
-			d.fields_dict.counted_cash.$input.on("input change", show_variance);
+			grid = count_grid(d.fields_dict.count.$wrapper, list, cur, update);
+			d.$wrapper.addClass("spos-count-dialog");
 			d.onhide = () => resolve(null);
 			d.show();
+			setTimeout(() => grid.focus(), 300);
 		});
 	}
 
@@ -307,5 +444,5 @@
 		return d;
 	}
 
-	S.counter = { figures_html, session_html, open_dialog, movement_dialog, close_dialog, review_dialog, show_session, variance_html, payment_dialog };
+	S.counter = { figures_html, session_html, open_dialog, movement_dialog, close_dialog, review_dialog, show_session, variance_html, payment_dialog, count_grid, count_table };
 })();

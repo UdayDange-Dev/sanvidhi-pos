@@ -6,21 +6,51 @@ or change anything on a business site.
 
 ## Workflow
 
-1. The cashier opens **POS Counter**, picks a POS counter (menu → *Switch POS Counter*) and opens it with
-   the **opening cash** (the float) and optional notes.
+1. The cashier opens **POS Counter**, picks a POS counter (menu → *Switch POS Counter*) and opens it by
+   **counting the drawer note by note and coin by coin** (see [Denomination counting](#denomination-counting)).
+   The counted total becomes the **opening cash** (the float). Optional notes; the cashier confirms before the
+   session opens.
 2. Sales go on as usual. When a sale is completed, *Record payment* stores what was received per mode of payment.
    Cash rows are tied to the open session; UPI, card and other non-cash modes are stored but never counted as
    drawer cash.
 3. *Cash In* / *Cash Out* record float top-ups, petty-cash expenses, bank deposits and so on, each with a
    reason and an optional reference.
-4. *Close Counter* shows the expected cash. The cashier enters the **counted cash**; the variance is computed and
-   notes are required when it is not zero. The session is then submitted and can no longer be edited or deleted.
+4. *Close Counter* shows the expected cash next to a fresh denomination count. The counted total is the
+   **counted cash**; the difference is shown live as *Cash Matched*, *Cash Short* or *Cash Excess*, and closing
+   notes are required when it is not zero. After confirmation the session is submitted and can no longer be
+   edited or deleted.
 5. A manager reviews the closed session on **POS Counter Management** and marks it reviewed, with notes.
 
 ```
 Expected Closing Cash = Opening Cash + Cash Sales + Cash In − Cash Out − Cash Refunds (+ signed Adjustments)
 Variance              = Counted Cash − Expected Closing Cash
 ```
+
+## Denomination counting
+
+Opening and closing cash are never typed as one amount. The cashier enters how many of each note and coin are in
+the drawer; Sanvidhi POS multiplies and adds them up.
+
+- **Denominations** come from *POS Settings → Cash Denominations* (type Note/Coin, value, enabled). Default:
+  notes ₹500, ₹200, ₹100, ₹50, ₹20, ₹10 and coins ₹20, ₹10, ₹5, ₹2, ₹1. They are seeded on install/migrate only
+  when the table is empty, so your changes are kept. ₹2000 is not active by default; add it as a Note row to
+  count legacy notes. A ₹20 note and a ₹20 coin are separate rows.
+- **Quantities** must be whole numbers, 0 or more (at most 100,000 per row). Decimals, negatives and text are
+  refused, in the browser and again on the server.
+- **The server is authoritative.** It validates every row against the enabled denominations, refuses unknown,
+  disabled or repeated denominations, recalculates every amount and the total, and refuses the request if the
+  total sent by the browser disagrees. The opening/counted cash is always the server's total.
+- **Stored on the session:** *Opening Count* and *Closing Count* child tables (Sanvidhi Denomination Count:
+  type, denomination, quantity, amount, one row per active denomination, zeros included), *Opening Cash*,
+  *Counted Cash*, *Variance* and *Cash Result* (Cash Matched / Cash Short / Cash Excess), with who closed it and
+  when. They are frozen when the session is submitted.
+- **Changing denominations later** does not touch existing sessions: each count keeps its own rows.
+
+Example opening count: 2×₹500 + 2×₹200 + 3×₹100 + 2×₹50 + 2×₹20 + 5×₹10 + 2×₹5 coin + 5×₹2 + 10×₹1 = **₹1,920**.
+
+Example close: opening ₹1,920, Cash In ₹500, Cash Out ₹200, no cash sales or refunds → expected **₹2,220**.
+Counted 4×₹500 + 2×₹100 = ₹2,200 → difference **₹−20 · Cash Short**, so a closing note is required. The
+variance is recorded as it is: no movement is created to hide it, and the expected cash is never changed.
 
 ## What counts as cash
 
@@ -75,6 +105,7 @@ is allowed.
 |---|---|---|
 | Cashier Cash Out Limit | 0 | Largest single cash out a cashier may record. 0 = only managers. |
 | Variance Tolerance | 0 | Variances within this amount are not flagged as discrepancies on POS Counter Management. |
+| Cash Denominations | Indian notes and coins (above) | Notes and coins offered when counting. Disable a row to hide it; at least one must stay enabled. |
 
 ## DocTypes
 
@@ -83,6 +114,8 @@ is allowed.
 | Sanvidhi POS Counter Session | One opening-to-closing period of a POS counter's drawer. Submittable; the closing summary is frozen on submit. |
 | Sanvidhi POS Cash Movement | Cash In, Cash Out or Adjustment against a session. Submitted on creation. |
 | Sanvidhi Counter Session Business | Child of the session: cash sales and refunds per business site. |
+| Sanvidhi Denomination Count | Child of the session: the opening and closing counts, one row per denomination. |
+| Sanvidhi Cash Denomination | Child of POS Settings: the configured notes and coins. |
 
 ## API (`sanvidhi_pos.api.counters`)
 
@@ -90,9 +123,10 @@ is allowed.
 |---|---|---|
 | `get_terminal_session(terminal)` | GET | The caller's open session on a POS counter (`terminal` = POS counter ID), with live figures, or none. |
 | `payment_modes()` | GET | Enabled modes of payment and whether each is cash. |
-| `open_counter(terminal, opening_cash, opening_notes?)` | POST | Open a session. |
+| `cash_denominations()` | GET | The enabled notes and coins, in counting order. |
+| `open_counter(terminal, denominations, opening_notes?, opening_cash?)` | POST | Open a session. `denominations`: `[{currency_type, denomination, quantity}]`; `opening_cash`, if sent, must equal the counted total. |
 | `record_cash_movement(counter_session, movement_type, amount, reason, reference_no?, notes?)` | POST | Cash In, Cash Out or (managers) Adjustment. |
-| `close_counter(counter_session, counted_cash, closing_notes?)` | POST | Close and freeze the summary. |
+| `close_counter(counter_session, denominations, closing_notes?, counted_cash?)` | POST | Close with the closing count and freeze the summary. `counted_cash`, if sent, must equal the counted total. |
 | `get_session(counter_session)` | GET | Session, figures, movements and payments. |
 | `counter_overview()` | GET | POS counters, open sessions and latest closings (managers, auditors). |
 | `review_session(counter_session, review_notes?)` | POST | Mark a closed session reviewed (managers). |

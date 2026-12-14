@@ -7,6 +7,7 @@ import frappe
 from frappe import _
 
 from sanvidhi_pos.services import counter_service
+from sanvidhi_pos.utils import denominations as cash_count
 from sanvidhi_pos.utils.permissions import SELL_ROLES, can_use_profile, require_roles
 
 
@@ -27,6 +28,7 @@ def get_terminal_session(terminal: str) -> dict:
 		"other_open_sessions": [{"name": s, "cashier": frappe.utils.get_fullname(frappe.db.get_value(counter_service.SESSION, s, "cashier"))} for s in others],
 		"currency": frappe.defaults.get_global_default("currency"),
 		"cash_modes": counter_service.cash_modes(),
+		"denominations": cash_count.active(),
 	}
 
 
@@ -38,9 +40,18 @@ def payment_modes() -> list[dict]:
 		for m in frappe.get_all("Mode of Payment", filters={"enabled": 1}, fields=["name", "type"], order_by="name asc")]
 
 
+@frappe.whitelist(methods=["GET"])
+def cash_denominations() -> list[dict]:
+	"""The notes and coins to count, notes first, highest first."""
+	require_roles(SELL_ROLES)
+	return cash_count.active()
+
+
 @frappe.whitelist(methods=["POST"])
-def open_counter(terminal: str, opening_cash, opening_notes: str | None = None) -> dict:
-	doc = counter_service.open_session(terminal, opening_cash, opening_notes)
+def open_counter(terminal: str, denominations=None, opening_notes: str | None = None, opening_cash=None) -> dict:
+	"""`denominations`: [{currency_type, denomination, quantity}]. The server calculates the opening cash;
+	`opening_cash`, if sent, must equal it."""
+	doc = counter_service.open_session(terminal, denominations, opening_notes, opening_cash)
 	return counter_service.session_view(doc.name)
 
 
@@ -52,8 +63,9 @@ def record_cash_movement(counter_session: str, movement_type: str, amount, reaso
 
 
 @frappe.whitelist(methods=["POST"])
-def close_counter(counter_session: str, counted_cash, closing_notes: str | None = None) -> dict:
-	counter_service.close_session(counter_session, counted_cash, closing_notes)
+def close_counter(counter_session: str, denominations=None, closing_notes: str | None = None, counted_cash=None) -> dict:
+	"""`denominations`: the closing count. The server calculates the counted cash and the variance."""
+	counter_service.close_session(counter_session, denominations, closing_notes, counted_cash)
 	return counter_service.session_view(counter_session)
 
 

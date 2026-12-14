@@ -36,7 +36,11 @@ bench --site sanvidhi.localhost run-tests --module sanvidhi_pos.tests.test_check
 | `test_returns` | 7 | Routing to the original site and invoice, quantity limits and duplicate prevention, original must be completed, foreign lines refused, unsubmitted site lines not returnable, returns disabled on profile, full return. |
 | `test_counter` | 23 | Opening and input validation, duplicate active session prevented, cash in and cash out, cash out needing a manager when the cashier limit is 0, cash sales counted and non-cash excluded, no double counting, unallocated cash not split between businesses, checkout refused without an open session (POS counter and profile switches), cash on a failed checkout not counted, refunds, expected closing balance and variance, notes required only on a variance, close blocked while a checkout is in progress, closed session immutable, corrections as adjustment records, role permissions, direct inserts refused, audit history, multiple POS counters and cashiers, partial-checkout recovery leaves a closed session unchanged. |
 
-Last full run: **114 tests, all passing** (Frappe 16.65.0, ERPNext 16.63.0, Python 3.14).
+| `test_denominations` | 22 | Opening count with all denominations and the spec example, zero quantities, negative/decimal/text rejected, server recalculates and refuses a mismatched browser total, unknown/disabled/duplicate denominations, configurable set (₹2000 legacy), duplicate opening refused, closing expected from the ledger, exact match, short and excess with note required and no artificial adjustment, Cash In/Out/refunds, UPI, card and failed payments excluded, payment counted once, another cashier, a user without a POS role and a cashier not assigned to the counter all blocked, manager review of the breakdown, closed count immutable, audit log. |
+
+The mobile layout of the counting dialogs (390px) is checked in a browser run, not by these tests.
+
+Last full run: **136 tests, all passing** (Frappe 16.65.0, ERPNext 16.63.0, Python 3.14).
 
 ## Acceptance run against real ERPNext (development only)
 
