@@ -45,6 +45,7 @@ Counter Sessions · Cash Movements · Operation Log.
 | [Site connection guide](docs/site-connection-guide.md) | Connecting an ERPNext site; integration user and least-privilege roles |
 | [Checkout workflow](docs/checkout-workflow.md) | How a multi-site checkout, receipt and return work |
 | [Error recovery](docs/error-recovery.md) | Failures, retries, idempotency, audit |
+| [Dashboard](docs/dashboard.md) | Dashboard figures, who sees what, workspace and design system |
 | [Cash counter](docs/cash-counter.md) | Counter sessions, cash in/out, closing, variance, review |
 | [API reference](docs/api.md) | Whitelisted endpoints and their roles |
 | [Architecture](docs/architecture.md) | Design, DocTypes, security, open decisions |

@@ -81,8 +81,80 @@
 		return value == null || value === "" ? "—" : esc(value);
 	}
 
-	function empty_state(message, icon = "search") {
-		return `<div class="spos-empty">${frappe.utils.icon(icon, "lg")}<div>${esc(message)}</div></div>`;
+	// An empty state, optionally with one recovery action: {label, route} (route is a Desk path such as "spos-terminal").
+	function empty_state(message, icon = "search", action = null) {
+		const btn = action && action.route
+			? `<a class="btn btn-default btn-sm spos-empty-action" href="${esc(desk_url(action.route))}">${esc(action.label)}</a>` : "";
+		return `<div class="spos-empty">${frappe.utils.icon(icon, "lg")}<div>${esc(message)}</div>${btn}</div>`;
+	}
+
+	// ------------------------------------------------------------------ design-system components
+	// Role groups, the same as sanvidhi_pos/utils/permissions.py. They only decide what is *shown*;
+	// every action is authorised again on the server.
+	const ROLES = {
+		admin: ["Sanvidhi POS Administrator", "System Manager"],
+		manage: ["Sanvidhi POS Administrator", "Sanvidhi POS Manager", "System Manager"],
+		sell: ["Sanvidhi POS Administrator", "Sanvidhi POS Manager", "Sanvidhi POS Cashier", "System Manager"],
+		oversee: ["Sanvidhi POS Administrator", "Sanvidhi POS Manager", "Sanvidhi POS Auditor", "System Manager"],
+		view: ["Sanvidhi POS Administrator", "Sanvidhi POS Manager", "Sanvidhi POS Cashier", "Sanvidhi POS Auditor", "System Manager"],
+	};
+	// always a boolean: frappe.user.has_role returns undefined (not false) when no role matches
+	const can = (group) => frappe.session.user === "Administrator" || !!frappe.user.has_role(ROLES[group] || group);
+
+	// "spos-transactions", "List/Sanvidhi POS Terminal", "query-report/Daily Sales Summary" -> "/desk/..."
+	function desk_url(route, query) {
+		const parts = String(route).split("/");
+		let path;
+		if (parts[0] === "List") path = frappe.router.slug(parts[1]);
+		else if (parts[0] === "Form") path = `${frappe.router.slug(parts[1])}/${encodeURIComponent(parts[2] || "")}`;
+		else path = parts.map((p) => encodeURIComponent(p)).join("/");
+		const qs = query ? "?" + new URLSearchParams(query).toString() : "";
+		return `/desk/${path}${qs}`;
+	}
+
+	// Page header: brand or title on the left; context line and actions on the right.
+	function page_head({ title, subtitle, logo = false, context = "", actions = "" }) {
+		return `<div class="spos-page-head">
+			<div class="spos-page-brand">
+				${logo ? `<img src="/assets/sanvidhi_pos/images/sanvidhi-pos-logo.svg" alt="">` : ""}
+				<div><h2>${esc(title)}</h2>${subtitle ? `<p>${esc(subtitle)}</p>` : ""}</div>
+			</div>
+			<div class="spos-page-actions">${context ? `<div class="spos-page-context">${context}</div>` : ""}${actions}</div>
+		</div>`;
+	}
+
+	function section(title, body, link = null) {
+		const right = link ? `<a class="spos-link" href="${esc(desk_url(link.route, link.query))}">${esc(link.label)}</a>` : "";
+		return `<section class="spos-section"><h3 class="spos-section-title"><span>${esc(title)}</span>${right}</h3>${body}</section>`;
+	}
+
+	// KPI card. value_html is already escaped/formatted. state: "alert" | "warn" | "ok" | "".
+	// The state is also written as a word (state_label), so it is never shown by colour alone.
+	function kpi_card({ label, value_html, sub = "", icon = "", state = "", state_label = "", route = null, query = null }) {
+		const tag = route ? "a" : "div";
+		const href = route ? ` href="${esc(desk_url(route, query))}"` : "";
+		const state_html = state_label ? `<span class="spos-kpi-state">${state === "alert" || state === "warn" ? frappe.utils.icon("solid-warning", "xs") : ""}${esc(state_label)}</span>` : "";
+		return `<${tag} class="spos-card spos-kpi ${state ? "is-" + state : ""}"${href} data-kpi="${esc(label)}">
+			<div class="spos-kpi-top"><span class="spos-kpi-label" title="${esc(label)}">${esc(label)}</span>
+				${icon ? `<span class="spos-kpi-icon">${frappe.utils.icon(icon, "sm")}</span>` : ""}</div>
+			<div class="spos-kpi-value" title="${esc(strip_html(value_html))}">${value_html}</div>
+			<div class="spos-kpi-sub">${state_html}${sub ? `<span>${esc(sub)}</span>` : ""}</div>
+		</${tag}>`;
+	}
+
+	// Quick-access tile with an optional count (shown only when > 0).
+	function tile({ label, route, icon = "list", count = null, count_state = "", title = "" }) {
+		const badge = count ? `<span class="spos-count ${count_state ? "is-" + count_state : ""}" aria-label="${esc(__("{0} pending", [count]))}">${esc(count)}</span>` : "";
+		return `<a class="spos-tile" href="${esc(desk_url(route))}" title="${esc(title || label)}" data-tile="${esc(label)}">
+			<span class="spos-tile-icon">${frappe.utils.icon(icon, "sm")}</span><span class="spos-tile-label">${esc(label)}</span>${badge}</a>`;
+	}
+
+	// A card of links: {title, icon, links: [{label, route, query?, count?}]}. Empty groups are dropped.
+	function link_group({ title, icon = "folder-normal", links }) {
+		if (!links.length) return "";
+		return `<div class="spos-card spos-group"><h6>${frappe.utils.icon(icon, "sm")}<span>${esc(title)}</span></h6><ul>
+			${links.map((l) => `<li><a href="${esc(desk_url(l.route, l.query))}"><span>${esc(l.label)}</span>${l.count ? `<span class="spos-count">${esc(l.count)}</span>` : ""}</a></li>`).join("")}
+		</ul></div>`;
 	}
 
 	function receipt_html(r) {
@@ -211,6 +283,14 @@
 		when,
 		text,
 		empty_state,
+		ROLES,
+		can,
+		desk_url,
+		page_head,
+		section,
+		kpi_card,
+		tile,
+		link_group,
 		receipt_html,
 		show_receipt,
 		print_receipt,

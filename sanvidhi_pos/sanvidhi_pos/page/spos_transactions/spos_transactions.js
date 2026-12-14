@@ -66,6 +66,9 @@ class SposTransactions {
 		this.page.clear_secondary_action();
 		this.$detail.hide();
 		this.$list.show();
+		// Links from the dashboard pass a status filter: /desk/spos-transactions?status=Partially%20Completed
+		const status = (frappe.utils.get_query_params() || {}).status;
+		if (status && this.$list.find(`.spos-status option[value="${CSS.escape(status)}"]`).length) this.$list.find(".spos-status").val(status);
 		this.load(true);
 	}
 
