@@ -107,6 +107,7 @@ class FakeSite:
 		api_secret: str = "test-secret", user: str = "pos-integration@example.test"):
 		self.host = host
 		self.company = company
+		self.invoice_permissions = {"read": 1, "create": 1, "submit": 1, "delete": 1}
 		self.currency = currency
 		self.api_key = api_key
 		self.api_secret = api_secret
@@ -230,7 +231,7 @@ class FakeSite:
 		if name == "frappe.client.get_list":
 			return self._get_list(body)
 		if name == "frappe.client.get_doc_permissions":
-			return {"permissions": {"read": 1, "create": 1, "submit": 1}}
+			return {"permissions": dict(self.invoice_permissions)}
 		if name == "frappe.client.insert":
 			return self._insert(body["doc"])
 		if name == "frappe.client.submit":

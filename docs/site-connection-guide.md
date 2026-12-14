@@ -17,17 +17,23 @@ Create one user just for Sanvidhi POS. Do not use Administrator or a person's ac
 | Read stock levels | Bin | Sales User / Stock User |
 | Read customers | Customer | Sales User / Stock User / Accounts User |
 | Create customers (only if enabled on the connection) | Customer | Sales User (read, write, create) |
-| Create, submit and read Sales Invoices and returns | Sales Invoice | Accounts User (no cancel, no delete) |
+| Create, submit and read Sales Invoices and returns | Sales Invoice | Accounts User (no cancel) |
 | **Read selling prices** | **Item Price** | **None of the above** — see below |
+| **Delete its own unconfirmed draft invoices** (abandoned previews) | **Sales Invoice** | **None of the above** — see below |
 
-In ERPNext v16, **Item Price** is readable only by *Sales Master Manager* and *Purchase Master Manager*,
-and both of those can also create and edit item masters. Don't grant them. Instead:
+In ERPNext v16, **Item Price** is readable only by *Sales Master Manager* and *Purchase Master Manager*
+(which can also edit item masters), and deleting a Sales Invoice is allowed only to *Accounts Manager*.
+Don't grant those roles. Instead:
 
 1. Create a role, for example **Sanvidhi POS Integration** (Desk access on).
-2. In **Role Permission Manager**, choose DocType *Item Price*, add the role at level 0 with **Read only**.
-3. Give the integration user: *Sales User*, *Stock User*, *Accounts User* and *Sanvidhi POS Integration*.
+2. In **Role Permission Manager**, choose DocType *Item Price*, add the role at level 0 with **Read** only.
+3. Choose DocType *Sales Invoice*, add the role at level 0 with **Read** and **Delete** only.
+   Sanvidhi POS deletes only draft invoices it created for a preview that was abandoned or changed;
+   ERPNext itself never allows a submitted invoice to be deleted.
+4. Give the integration user: *Sales User*, *Stock User*, *Accounts User* and *Sanvidhi POS Integration*.
 
-The connection test reports `Missing read access to: Item Price` until this is done.
+Until this is done the connection test reports `Missing read access to: Item Price` or
+`Missing Sales Invoice permission: delete`.
 
 Narrower custom roles are fine if they cover the table above.
 
@@ -69,7 +75,7 @@ Then press **Test Connection**. It checks, without creating anything:
 3. **API** — the Frappe API answers and reports its version.
 4. **Company** — exists.
 5. **Read permissions** — Item, Item Price, Bin, Customer, Sales Invoice.
-6. **Invoice permissions** — create/submit rights on Sales Invoice (a warning if it cannot be proven
+6. **Invoice permissions** — create, submit and delete (drafts) rights on Sales Invoice (a warning if it cannot be proven
    because the site has no invoices yet).
 7. **Warehouse** — exists and belongs to the company.
 8. **Price list** — exists, is enabled and is a selling list.

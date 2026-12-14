@@ -118,9 +118,10 @@ def _run_checks(conn, client: SiteClient, report: _Report, details: dict) -> Non
 	sample = client.get_list("Sales Invoice", fields=["name"], filters={"company": conn.company}, limit=1)
 	if sample:
 		perms = (client.call("frappe.client.get_doc_permissions", doctype="Sales Invoice", docname=sample[0]["name"]) or {}).get("permissions") or {}
-		needed = [p for p in ("create", "submit") if not perms.get(p)]
+		# delete: only unconfirmed POS drafts are ever deleted (ERPNext never deletes a submitted invoice).
+		needed = [p for p in ("create", "submit", "delete") if not perms.get(p)]
 		report.add("invoice_permissions", _("Invoice permissions"), not needed,
-			_("Missing Sales Invoice permission: {0}").format(", ".join(needed)) if needed else _("Create and submit"))
+			_("Missing Sales Invoice permission: {0}").format(", ".join(needed)) if needed else _("Create, submit and delete drafts"))
 	else:
 		report.add("invoice_permissions", _("Invoice permissions"), True,
 			_("No Sales Invoice exists yet for this company, so create/submit rights could not be confirmed."), warning=True)

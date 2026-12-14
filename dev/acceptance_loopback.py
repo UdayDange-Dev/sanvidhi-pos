@@ -98,7 +98,8 @@ INTEGRATION_ROLE = "Sanvidhi POS Integration"
 
 def integration_role():
 	"""Least privilege: ERPNext v16 grants Item Price read only to the *Master Manager roles (which can also
-	write masters), so the remote admin adds a read-only role via Role Permission Manager instead."""
+	write masters), and Sales Invoice delete only to Accounts Manager, so the remote admin adds a narrow role
+	via Role Permission Manager instead: read Item Price; read + delete Sales Invoice."""
 	from frappe.permissions import add_permission, update_permission_property
 
 	if not frappe.db.exists("Role", INTEGRATION_ROLE):
@@ -108,6 +109,14 @@ def integration_role():
 	for prop in ("write", "create", "delete"):
 		update_permission_property("Item Price", INTEGRATION_ROLE, 0, prop, 0)
 	update_permission_property("Item Price", INTEGRATION_ROLE, 0, "read", 1)
+	# Accounts User cannot delete invoices; Sanvidhi POS deletes only its own unconfirmed drafts
+	# (ERPNext never lets a submitted invoice be deleted).
+	if not frappe.db.exists("Custom DocPerm", {"parent": "Sales Invoice", "role": INTEGRATION_ROLE}):
+		add_permission("Sales Invoice", INTEGRATION_ROLE, 0)
+	for prop in ("write", "create", "submit", "cancel"):
+		update_permission_property("Sales Invoice", INTEGRATION_ROLE, 0, prop, 0)
+	update_permission_property("Sales Invoice", INTEGRATION_ROLE, 0, "read", 1)
+	update_permission_property("Sales Invoice", INTEGRATION_ROLE, 0, "delete", 1)
 
 
 def integration_user():

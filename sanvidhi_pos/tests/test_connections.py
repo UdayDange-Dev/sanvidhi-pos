@@ -69,6 +69,15 @@ class TestConnections(SanvidhiTestCase):
 		self.assertFalse(result["ok"])
 		self.assertIn("Bin", _check(result, "read_permissions")["message"])
 
+	def test_missing_draft_delete_permission(self):
+		"""Unconfirmed POS drafts are deleted on the business site, so the integration user needs delete."""
+		self.asfsl.tables["Sales Invoice"].append({"name": "SINV-EXISTING", "company": self.asfsl.company, "docstatus": 1})
+		self.assertTrue(test_connection(ASFSL)["ok"])
+		self.asfsl.invoice_permissions["delete"] = 0
+		result = test_connection(ASFSL)
+		self.assertFalse(result["ok"])
+		self.assertIn("delete", _check(result, "invoice_permissions")["message"])
+
 	def test_administrator_account_warns(self):
 		self.asfsl.user = "Administrator"
 		result = test_connection(ASFSL)
