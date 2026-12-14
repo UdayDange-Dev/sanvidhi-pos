@@ -17,6 +17,7 @@ from frappe.utils import flt, now_datetime
 
 from sanvidhi_pos.integrations.site_registry import get_connection, profile_sites
 from sanvidhi_pos.utils.exceptions import InvalidStateError, SanvidhiPOSError, SiteUnavailableError
+from sanvidhi_pos.utils.locks import guarded, transaction_guard
 from sanvidhi_pos.utils.idempotency import new_transaction_uuid
 from sanvidhi_pos.utils.permissions import require_profile, require_transaction_access
 from sanvidhi_pos.utils.validators import MAX_CART_LINES, clean_text, validate_percentage, validate_qty
@@ -27,6 +28,14 @@ EDITABLE_STATUSES = ("Draft",)
 
 def save_cart(pos_profile: str, items: list[dict], customer: str | None = None, terminal: str | None = None,
 	transaction: str | None = None) -> "frappe.model.document.Document":
+	if not transaction:
+		return _save_cart(pos_profile, items, customer, terminal, None)
+	# An edit must not land while a checkout of this cart is being prepared on the business sites.
+	with transaction_guard(transaction):
+		return _save_cart(pos_profile, items, customer, terminal, transaction)
+
+
+def _save_cart(pos_profile, items, customer, terminal, transaction):
 	profile = require_profile(pos_profile)
 	if terminal:
 		term = frappe.db.get_value("Sanvidhi POS Terminal", terminal, ["pos_profile", "enabled"], as_dict=True)
@@ -135,6 +144,7 @@ def update_totals(txn) -> None:
 	txn.sites_involved = ", ".join(sites)
 
 
+@guarded
 def discard_cart(transaction: str) -> None:
 	txn = frappe.get_doc(TXN, transaction)
 	require_transaction_access(txn, write=True)

@@ -10,20 +10,22 @@ retry after a timeout finds the invoice the first attempt created instead of cre
 
 import frappe
 from frappe import _
-from frappe.utils import add_to_date, now_datetime
+from frappe.utils import add_to_date, get_datetime, now_datetime
 
 from sanvidhi_pos.services import checkout_service, invoice_service
 from sanvidhi_pos.utils.audit import log_operation
 from sanvidhi_pos.utils.db import commit
 from sanvidhi_pos.utils.exceptions import InvalidStateError
+from sanvidhi_pos.utils.locks import TransactionBusyError, guarded, transaction_guard
 
 TXN = checkout_service.TXN
 BATCH = invoice_service.BATCH
 STUCK_AFTER_MINUTES = 15
 
 
+@guarded
 def retry_transaction(transaction: str) -> dict:
-	txn = frappe.get_doc(TXN, transaction)
+	txn = checkout_service._lock_txn(transaction)
 	if txn.status not in ("Partially Completed", "Failed"):
 		raise InvalidStateError(_("Only failed or partially completed transactions can be retried (this one is {0}).").format(txn.status))
 	failed = [b for b in invoice_service.batches_of(txn.name) if b.status == "Failed"]
@@ -89,15 +91,21 @@ def expire_stale_previews() -> None:
 	cutoff = add_to_date(now_datetime(), minutes=-minutes)
 	for name in frappe.get_all(TXN, filters={"status": "Pending", "prepared_on": ["<", cutoff]}, pluck="name", limit=50):
 		try:
-			txn = frappe.get_doc(TXN, name)
-			checkout_service._discard_all(txn)
-			txn.status = checkout_service.CART_STATUS["Return" if txn.is_return else "Sale"]
-			txn.preview_hash = None
-			txn.prepared_on = None
-			txn.flags.ignore_permissions = True
-			txn.save()
-			log_operation("Preview Expired", "Info", transaction=name)
-			commit()
+			# A cashier may be confirming this very preview: never discard drafts under them.
+			with transaction_guard(name, wait=0):
+				txn = checkout_service._lock_txn(name)
+				if txn.status != "Pending" or not txn.prepared_on or get_datetime(txn.prepared_on) >= cutoff:
+					continue  # confirmed or re-prepared since the list was read
+				checkout_service._discard_all(txn)
+				txn.status = checkout_service.CART_STATUS["Return" if txn.is_return else "Sale"]
+				txn.preview_hash = None
+				txn.prepared_on = None
+				txn.flags.ignore_permissions = True
+				txn.save()
+				log_operation("Preview Expired", "Info", transaction=name)
+				commit()
+		except TransactionBusyError:
+			pass  # busy with a checkout action right now, nothing written yet; the next run looks again
 		except Exception:
 			frappe.db.rollback()
 			frappe.log_error(title=f"Sanvidhi POS: could not expire preview {name}")

@@ -24,6 +24,7 @@ changes, and only then creates or submits what is truly missing.
 | Prices changed on a business site after the preview | Draft total ≠ confirmed total → batch Failed, nothing submitted. | Go back to cart and prepare again. |
 | Double click on Confirm / repeated API call | Same request id → same result. A second confirm of a processing transaction does nothing. | — |
 | Retry clicked twice / retry while auto-retry runs | Row lock + status claim: only one process submits a batch. | — |
+| Two checkout actions on one transaction at once (double click on Review, two tabs, cart edit during prepare, preview expiry while confirming) | A per-transaction lock lets one run; the other is refused with "busy" (the scheduler skips it until its next run). No second draft or invoice is created. | Wait a moment and refresh. |
 
 ## Retrying
 

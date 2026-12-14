@@ -30,6 +30,7 @@ from sanvidhi_pos.utils.audit import log_operation
 from sanvidhi_pos.utils.db import commit
 from sanvidhi_pos.utils.exceptions import InvalidStateError, RemoteSiteError, SanvidhiPOSError
 from sanvidhi_pos.utils.idempotency import preview_hash
+from sanvidhi_pos.utils.locks import guarded
 from sanvidhi_pos.utils.permissions import require_transaction_access
 
 TXN = "Sanvidhi POS Transaction"
@@ -54,6 +55,7 @@ def _expiry_minutes() -> int:
 # ------------------------------------------------------------------------------------ prepare
 
 
+@guarded
 def prepare(transaction: str) -> dict:
 	txn = _lock_txn(transaction)
 	require_transaction_access(txn, write=True)
@@ -208,6 +210,7 @@ def build_preview(txn) -> dict:
 # ------------------------------------------------------------------------------------ confirm
 
 
+@guarded
 def confirm(transaction: str, preview_hash_value: str, request_id: str | None = None) -> dict:
 	txn = _lock_txn(transaction)
 	require_transaction_access(txn, write=True)
@@ -334,6 +337,7 @@ def status_payload(txn) -> dict:
 # ------------------------------------------------------------------------------------ back out
 
 
+@guarded
 def back_to_cart(transaction: str) -> dict:
 	"""Leave the preview: delete the remote drafts, keep the cart."""
 	txn = _lock_txn(transaction)
@@ -350,6 +354,7 @@ def back_to_cart(transaction: str) -> dict:
 	return status_payload(txn)
 
 
+@guarded
 def cancel(transaction: str) -> dict:
 	"""Cancel a transaction that has no submitted invoice. Submitted invoices need a return."""
 	txn = _lock_txn(transaction)

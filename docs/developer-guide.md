@@ -54,6 +54,14 @@ Use `frappe.db.get_value(doctype, name, "status", for_update=True)` plus a statu
 one process works on a batch or transaction. Do not use `Document.lock()`: it blocks every later save,
 including from the same process.
 
+A row lock ends at the next commit, and checkout commits after every remote call. So every action that
+changes a transaction's checkout state (`save_cart` on an existing cart, `discard_cart`, `prepare`, `confirm`,
+`back_to_cart`, `cancel`, `retry_transaction`, and the preview-expiry job) also runs under
+`utils.locks.transaction_guard`: a Redis lock per transaction, held for the whole action. A second action on the
+same transaction waits up to 3 seconds and is then refused with `TransactionBusyError`; scheduler jobs skip a
+busy transaction and look again on their next run. Take the guard before the row lock. The lock expires after
+10 minutes if its worker dies.
+
 ## Background jobs
 
 Submission, retries and sync run with `frappe.enqueue`. Tests and scripts set `frappe.flags.sanvidhi_pos_sync = True`

@@ -48,6 +48,10 @@ The cashier confirms the exact preview. The server checks the hash (a changed pr
 records the request id (a double click returns the same result), moves the transaction to **Processing** and
 enqueues submission. The POS Counter page follows progress via realtime events and `get_status` polling.
 
+Only one checkout action runs on a transaction at a time (prepare, confirm, back to cart, cancel, cart edits,
+retry, preview expiry). A second one arriving while the first is still talking to the business sites is refused
+as busy, so it cannot create a second set of drafts or submit a preview that is being rebuilt.
+
 ### 4. Submit (background)
 Each batch, independently:
 
