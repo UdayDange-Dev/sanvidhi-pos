@@ -14,7 +14,7 @@ business's own ERPNext site**, through its REST API, and the customer gets one c
   warehouse and price list without creating anything.
 - **Products** — items, prices, stock, barcodes and images are synchronised from every site into a search
   cache. Each product keeps its source site, so the same item code on two sites is two products.
-- **POS Terminal** — touch-friendly Desk page: search, barcode scanning, category and business filters, one
+- **POS Counter** — touch-friendly Desk page: search, barcode scanning, category and business filters, one
   cart grouped by business, quantity/UOM/discount, hold and restore carts, keyboard shortcuts.
 - **Customers** — local customers linked explicitly to customers on each site. Never merged or duplicated
   automatically.
@@ -32,8 +32,8 @@ business's own ERPNext site**, through its REST API, and the customer gets one c
 
 ## Pages
 
-Sanvidhi POS workspace → POS Home (dashboard) · POS Terminal · Counter Management · Products · Customers · Transactions ·
-Invoice Recovery · Returns · Site Connections · POS Profiles · Terminals · Settings · Customer Mappings ·
+Sanvidhi POS workspace → POS Home (dashboard) · POS Counter · POS Counter Management · Products · Customers · Transactions ·
+Invoice Recovery · Returns · Site Connections · POS Profiles · POS Counters · Settings · Customer Mappings ·
 Counter Sessions · Cash Movements · Operation Log.
 
 ## Documentation
@@ -41,7 +41,7 @@ Counter Sessions · Cash Movements · Operation Log.
 | Document | For |
 |---|---|
 | [Installation](docs/installation.md) | Installing and upgrading |
-| [Configuration](docs/configuration.md) | Roles, settings, profiles, terminals, customer mappings, scheduled jobs |
+| [Configuration](docs/configuration.md) | Roles, settings, profiles, POS counters, customer mappings, scheduled jobs |
 | [Site connection guide](docs/site-connection-guide.md) | Connecting an ERPNext site; integration user and least-privilege roles |
 | [Checkout workflow](docs/checkout-workflow.md) | How a multi-site checkout, receipt and return work |
 | [Error recovery](docs/error-recovery.md) | Failures, retries, idempotency, audit |

@@ -7,7 +7,7 @@
 // draft invoice and the cashier confirms exactly those figures.
 
 frappe.pages["spos-terminal"].on_page_load = function (wrapper) {
-	const page = frappe.ui.make_app_page({ parent: wrapper, title: __("POS Terminal"), single_column: true });
+	const page = frappe.ui.make_app_page({ parent: wrapper, title: __("POS Counter"), single_column: true });
 	$(wrapper).find(".layout-main-section").addClass("spos-page");
 	frappe.breadcrumbs.add("Sanvidhi POS");
 	frappe.require(
@@ -44,7 +44,7 @@ class SposTerminal {
 		const S = this.S;
 		this.page.set_secondary_action(__("Held Carts"), () => this.show_held());
 		this.page.add_menu_item(__("Switch POS Profile"), () => this.choose_profile(true));
-		this.page.add_menu_item(__("Switch Terminal"), () => this.choose_terminal(true));
+		this.page.add_menu_item(__("Switch POS Counter"), () => this.choose_terminal(true));
 		this.page.add_menu_item(__("Open Counter"), () => this.open_counter());
 		this.page.add_menu_item(__("Cash In"), () => this.cash_movement("Cash In"));
 		this.page.add_menu_item(__("Cash Out"), () => this.cash_movement("Cash Out"));
@@ -971,15 +971,15 @@ class SposTerminal {
 	choose_terminal(allow_cancel) {
 		const terminals = this.profile.terminals || [];
 		if (!terminals.length) {
-			frappe.msgprint(__("POS Profile {0} has no terminal. A manager can add one under POS Terminals.", [this.profile.name]));
+			frappe.msgprint(__("POS Profile {0} has no POS counter. A manager can add one under POS Counters.", [this.profile.name]));
 			return Promise.resolve(null);
 		}
 		return new Promise((resolve) => {
 			const d = new frappe.ui.Dialog({
-				title: __("Select POS Terminal"),
-				fields: [{ fieldtype: "Select", fieldname: "terminal", label: __("Terminal"), reqd: 1,
+				title: __("Select POS Counter"),
+				fields: [{ fieldtype: "Select", fieldname: "terminal", label: __("POS Counter"), reqd: 1,
 					options: terminals.map((t) => ({ value: t.name, label: t.terminal_name + (t.location ? ` · ${t.location}` : "") })) }],
-				primary_action_label: __("Use Terminal"),
+				primary_action_label: __("Use POS Counter"),
 				primary_action: async ({ terminal }) => {
 					const chosen = terminals.find((t) => t.name === terminal);
 					resolve(chosen); // before hide(): onhide resolves with null
@@ -1004,8 +1004,8 @@ class SposTerminal {
 		this.counter = null;
 		if (!this.terminal) {
 			$bar.html(this.profile.require_counter_session
-				? `<span class="spos-error-text">${__("This profile needs a terminal with an open counter. No terminal is set up.")}</span>`
-				: `<span class="spos-muted">${__("No terminal selected · cash is not tracked in a drawer")}</span>`);
+				? `<span class="spos-error-text">${__("This profile needs a POS counter with an open counter session. No POS counter is set up.")}</span>`
+				: `<span class="spos-muted">${__("No POS counter selected · cash is not tracked in a drawer")}</span>`);
 			return;
 		}
 		try {
@@ -1042,7 +1042,7 @@ class SposTerminal {
 	async ensure_counter() {
 		if (!this.terminal) {
 			if (this.profile && this.profile.require_counter_session) {
-				frappe.msgprint(__("Select a terminal and open the counter before checking out."));
+				frappe.msgprint(__("Select a POS counter and open it before checking out."));
 				return false;
 			}
 			return true;

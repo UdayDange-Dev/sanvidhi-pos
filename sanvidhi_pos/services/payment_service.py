@@ -83,7 +83,7 @@ def record_payments(txn, payments: list[dict]) -> list[dict]:
 			raise SanvidhiPOSError(_("{0} is not part of this transaction.").format(site))
 		is_cash = counter_service.is_cash_mode(mode)
 		if is_cash and not session and counter_service.terminal_requires_session(txn.terminal, txn.pos_profile):
-			raise InvalidStateError(_("Open a counter session before recording cash on terminal {0}.").format(txn.terminal or ""))
+			raise InvalidStateError(_("Open a counter session before recording cash on POS counter {0}.").format(txn.terminal or ""))
 		if is_cash and session and txn.currency and session_currency and txn.currency != session_currency:
 			raise SanvidhiPOSError(_("This drawer holds {0}; the transaction is in {1}. Record it with a non-cash mode.").format(session_currency, txn.currency))
 		rows.append({

@@ -16,7 +16,7 @@ from frappe.model.document import Document
 class SanvidhiPOSCounterSession(Document):
 	def validate(self):
 		if not self.flags.from_counter_service:
-			frappe.throw(_("Counter sessions are opened and closed from the POS Terminal or Counter Management."), frappe.PermissionError)
+			frappe.throw(_("Counter sessions are opened and closed from the POS Counter or POS Counter Management page."), frappe.PermissionError)
 
 	def before_submit(self):
 		if self.status != "Closed":

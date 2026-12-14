@@ -38,17 +38,22 @@ accounting and payments.
 | Sanvidhi Site Connection | Master | One business site: URL, encrypted API key/secret, company, warehouse, price list, feature switches, health. |
 | Sanvidhi POS Profile | Master | Which sites and users a counter may use; discount and return rules. |
 | Sanvidhi POS Profile Site / User | Child | Profile membership. |
-| Sanvidhi POS Terminal | Master | A physical counter bound to a profile. |
+| Sanvidhi POS Terminal | Master | A **POS counter**: a physical counter bound to a profile. Shown as "POS Counter" in Desk; the DocType name is kept for compatibility (see below). |
 | Sanvidhi POS Transaction | Transaction | One checkout (sale or return). A Draft transaction *is* the saved cart. |
 | Sanvidhi POS Transaction Item | Child | One cart line, keeping its source site and remote item identity. |
 | Sanvidhi POS Payment | Child | A payment the cashier *recorded*. Never settled, never sent to a business site. |
 | Sanvidhi Invoice Batch | Transaction | The work for one business site inside one transaction: one remote Sales Invoice (or return), its idempotency key, status, remote totals and taxes, attempts. |
 | Sanvidhi Customer Mapping | Master | Local Customer ↔ customer on one business site. Never merged automatically. |
 | Sanvidhi Product Cache | Cache | Read-only copy of business-site items, prices and stock for fast search. Unique per (site, item code). |
-| Sanvidhi POS Counter Session | Transaction (submittable) | One drawer period of a terminal: opening float, live and frozen closing figures, variance, review. |
+| Sanvidhi POS Counter Session | Transaction (submittable) | One drawer period of a POS counter: opening float, live and frozen closing figures, variance, review. |
 | Sanvidhi POS Cash Movement | Transaction (submittable) | Cash In, Cash Out or signed Adjustment against a session. |
 | Sanvidhi Counter Session Business | Child | Cash sales and refunds per business site in a closed session. |
 | Sanvidhi Operation Log | Log | Audit trail of every remote call and state change. No secrets, no payloads. |
+
+Terminology: users see **POS Counter** everywhere. The DocType keeps its original name `Sanvidhi POS Terminal`
+(and fields such as `terminal`, `terminal_name`, the `spos-terminal` page route and API parameters named
+`terminal`), so no data migration or API change is needed. Its Desk display name comes from
+`translations/en.csv`.
 
 Refinements to the originally proposed list:
 

@@ -31,7 +31,7 @@ def save_cart(pos_profile: str, items: list[dict], customer: str | None = None, 
 	if terminal:
 		term = frappe.db.get_value("Sanvidhi POS Terminal", terminal, ["pos_profile", "enabled"], as_dict=True)
 		if not term or not term.enabled or term.pos_profile != profile.name:
-			raise SanvidhiPOSError(_("Terminal {0} is not an enabled terminal of profile {1}.").format(terminal, profile.name))
+			raise SanvidhiPOSError(_("POS Counter {0} is not an enabled POS counter of profile {1}.").format(terminal, profile.name))
 	if customer and not frappe.db.exists("Customer", {"name": customer, "disabled": 0}):
 		raise SanvidhiPOSError(_("Customer {0} does not exist or is disabled.").format(customer))
 

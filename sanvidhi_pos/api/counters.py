@@ -17,7 +17,7 @@ def get_terminal_session(terminal: str) -> dict:
 	term = frappe.db.get_value("Sanvidhi POS Terminal", terminal, ["name", "terminal_name", "pos_profile", "enabled",
 		"require_counter_session", "allow_multiple_sessions"], as_dict=True)
 	if not term or not term.enabled or not can_use_profile(term.pos_profile):
-		frappe.throw(_("Terminal {0} is not available to you.").format(terminal or ""), frappe.PermissionError)
+		frappe.throw(_("POS Counter {0} is not available to you.").format(terminal or ""), frappe.PermissionError)
 	session = counter_service.active_session(terminal)
 	others = [s for s in counter_service.open_sessions(terminal) if s != session]
 	return {

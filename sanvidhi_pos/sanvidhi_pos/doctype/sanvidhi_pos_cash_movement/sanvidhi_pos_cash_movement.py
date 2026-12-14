@@ -15,7 +15,7 @@ from frappe.model.document import Document
 class SanvidhiPOSCashMovement(Document):
 	def validate(self):
 		if not self.flags.from_counter_service:
-			frappe.throw(_("Cash movements are recorded from the POS Terminal or Counter Management."), frappe.PermissionError)
+			frappe.throw(_("Cash movements are recorded from the POS Counter or POS Counter Management page."), frappe.PermissionError)
 
 	def before_cancel(self):
 		frappe.throw(_("A cash movement cannot be cancelled. Record an adjustment instead."))

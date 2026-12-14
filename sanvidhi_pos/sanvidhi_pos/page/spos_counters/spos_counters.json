@@ -5,7 +5,7 @@
  "doctype": "Page",
  "icon": "wallet",
  "idx": 0,
- "modified": "2026-12-14 00:44:44.033988",
+ "modified": "2026-12-14 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "spos-counters",
@@ -33,6 +33,6 @@
  "standard": "Yes",
  "style": null,
  "system_page": 0,
- "title": "Counter Management",
+ "title": "POS Counter Management",
  "type": ""
 }

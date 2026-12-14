@@ -133,10 +133,10 @@ def require_checkout_session(txn) -> str | None:
 		return txn.counter_session
 	required = terminal_requires_session(txn.terminal, txn.pos_profile)
 	if required and not txn.terminal:
-		raise InvalidStateError(_("POS Profile {0} needs a terminal with an open counter session. Select a terminal first.").format(txn.pos_profile))
+		raise InvalidStateError(_("POS Profile {0} needs a POS counter with an open counter session. Select a POS counter first.").format(txn.pos_profile))
 	session = active_session(txn.terminal) if txn.terminal else None
 	if required and not session:
-		raise InvalidStateError(_("Open the counter on terminal {0} (opening cash) before checking out.").format(txn.terminal))
+		raise InvalidStateError(_("Open POS counter {0} (opening cash) before checking out.").format(txn.terminal))
 	return session
 
 
@@ -245,9 +245,9 @@ def open_session(terminal: str, opening_cash, opening_notes: str | None = None) 
 	require_roles(SELL_ROLES)
 	term = frappe.db.get_value(TERMINAL, terminal, ["name", "enabled", "pos_profile", "allow_multiple_sessions", "terminal_name"], as_dict=True, for_update=True)
 	if not term or not term.enabled:
-		raise SanvidhiPOSError(_("Terminal {0} is not available.").format(terminal or ""))
+		raise SanvidhiPOSError(_("POS Counter {0} is not available.").format(terminal or ""))
 	if not frappe.db.get_value("Sanvidhi POS Profile", term.pos_profile, "enabled") or not can_use_profile(term.pos_profile):
-		frappe.throw(_("You are not assigned to terminal {0}.").format(term.terminal_name), frappe.PermissionError)
+		frappe.throw(_("You are not assigned to POS counter {0}.").format(term.terminal_name), frappe.PermissionError)
 	amount = _amount(opening_cash)
 	user = frappe.session.user
 
@@ -256,7 +256,7 @@ def open_session(terminal: str, opening_cash, opening_notes: str | None = None) 
 	others = open_sessions(terminal=terminal)
 	if others and not term.allow_multiple_sessions:
 		cashier = frappe.db.get_value(SESSION, others[0], "cashier")
-		raise InvalidStateError(_("Terminal {0} already has an open counter session ({1}, {2}). Close it first.").format(
+		raise InvalidStateError(_("POS Counter {0} already has an open counter session ({1}, {2}). Close it first.").format(
 			term.terminal_name, others[0], frappe.utils.get_fullname(cashier)))
 
 	doc = frappe.get_doc({
@@ -440,7 +440,7 @@ def session_view(name: str) -> dict:
 
 
 def overview() -> dict:
-	"""Counter Management page: terminals, open sessions with live figures, latest closings."""
+	"""POS Counter Management page: POS counters (terminals), open sessions with live figures, latest closings."""
 	require_roles(VIEW_ROLES)
 	mine_only = not has_any_role(MANAGE_ROLES | {"Sanvidhi POS Auditor"})
 	user = frappe.session.user

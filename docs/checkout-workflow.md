@@ -46,7 +46,7 @@ no accounting or stock effect. A preview hash is computed over every batch's tot
 ### 3. Confirm (`confirm_checkout`)
 The cashier confirms the exact preview. The server checks the hash (a changed preview must be re-prepared),
 records the request id (a double click returns the same result), moves the transaction to **Processing** and
-enqueues submission. The terminal follows progress via realtime events and `get_status` polling.
+enqueues submission. The POS Counter page follows progress via realtime events and `get_status` polling.
 
 ### 4. Submit (background)
 Each batch, independently:
@@ -79,7 +79,7 @@ Not settled — see [architecture.md §7](architecture.md). Invoices are created
 Invoices and stay outstanding on each business site. The cashier can **record** what was received
 (`record_payments`); this is stored as *Recorded (Not Settled)* and is never sent to a business site.
 Cash rows are tied to the open counter session and count towards the drawer; on a return, recorded payments
-are cash refunds. When the terminal requires a counter session, `prepare_checkout` and `confirm_checkout`
+are cash refunds. When the POS counter requires a counter session, `prepare_checkout` and `confirm_checkout`
 refuse to start without one. See [cash-counter.md](cash-counter.md).
 
 ## Returns

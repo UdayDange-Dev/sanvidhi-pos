@@ -29,7 +29,7 @@ def get_pos_context(pos_profile: str | None = None, terminal: str | None = None)
 	if terminal:
 		term = frappe.db.get_value("Sanvidhi POS Terminal", terminal, ["name", "pos_profile", "enabled", "terminal_name"], as_dict=True)
 		if not term or not term.enabled:
-			frappe.throw(_("Terminal {0} is not available.").format(terminal))
+			frappe.throw(_("POS Counter {0} is not available.").format(terminal))
 		pos_profile = term.pos_profile
 	if not pos_profile and len(profiles) == 1:
 		pos_profile = profiles[0]

@@ -24,7 +24,7 @@
    "fieldname": "terminal_id",
    "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Terminal ID",
+   "label": "POS Counter ID",
    "reqd": 1,
    "unique": 1
   },
@@ -32,7 +32,7 @@
    "fieldname": "terminal_name",
    "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Terminal Name",
+   "label": "Counter Name",
    "reqd": 1
   },
   {
@@ -73,14 +73,14 @@
   },
   {
    "default": "1",
-   "description": "Sales on this terminal need an open counter session with opening cash.",
+   "description": "Sales on this POS counter need an open counter session with opening cash.",
    "fieldname": "require_counter_session",
    "fieldtype": "Check",
    "label": "Require Counter Session"
   },
   {
    "default": "0",
-   "description": "Allow several cashiers to have an open session on this terminal at the same time.",
+   "description": "Allow several cashiers to have an open session on this POS counter at the same time.",
    "fieldname": "allow_multiple_sessions",
    "fieldtype": "Check",
    "label": "Allow Multiple Open Sessions"
@@ -90,7 +90,7 @@
  "index_web_pages_for_search": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-14 00:40:04.913115",
+ "modified": "2026-12-14 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS Terminal",

@@ -36,7 +36,7 @@ class SposHome {
 				<div class="spos-dash-actions">
 					<span class="spos-muted spos-dash-updated"></span>
 					<button class="btn btn-default btn-sm spos-refresh">${frappe.utils.icon("refresh", "sm")} ${__("Refresh")}</button>
-					${can_sell ? `<button class="btn btn-primary btn-sm spos-open-terminal">${frappe.utils.icon("monitor", "sm")} ${__("Open POS Terminal")}</button>` : ""}
+					${can_sell ? `<button class="btn btn-primary btn-sm spos-open-terminal">${frappe.utils.icon("monitor", "sm")} ${__("Open POS Counter")}</button>` : ""}
 				</div>
 			</div>
 			<div class="spos-dash"></div>

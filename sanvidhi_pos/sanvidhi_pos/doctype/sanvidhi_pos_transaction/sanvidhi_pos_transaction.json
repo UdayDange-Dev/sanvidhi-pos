@@ -97,7 +97,7 @@
   {
    "fieldname": "terminal",
    "fieldtype": "Link",
-   "label": "Terminal",
+   "label": "POS Counter",
    "options": "Sanvidhi POS Terminal",
    "read_only": 1
   },
@@ -302,7 +302,7 @@
  "index_web_pages_for_search": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-14 00:40:04.470865",
+ "modified": "2026-12-14 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS Transaction",

@@ -1,7 +1,7 @@
 // Copyright (c) 2026, AGRI SMART FARM SOLUTIONS LLP and contributors
 // For license information, please see license.txt
 //
-// Cash counter dialogs and views, shared by the POS Terminal and Counter Management pages.
+// Cash counter dialogs and views, shared by the POS Counter and POS Counter Management pages.
 // Physical drawer tracking only: nothing here creates payments or settles money between businesses.
 // Every figure shown comes from the server; the browser never computes the expected cash.
 
@@ -78,7 +78,7 @@
 				<div class="spos-note">${__("A payment's business is the one the cashier chose when recording it. Nothing is split between businesses automatically; settlement is not performed.")}</div>`
 			: "";
 		const meta = `<div class="spos-kv" style="margin-bottom:12px">
-			<span>${__("Terminal")}</span><span>${esc(v.terminal_name || s.terminal)}</span>
+			<span>${__("POS Counter")}</span><span>${esc(v.terminal_name || s.terminal)}</span>
 			<span>${__("Cashier")}</span><span>${esc(v.cashier_name || s.cashier)}</span>
 			<span>${__("Status")}</span><span>${S.indicator(s.status)}${s.review_status ? " " + S.indicator(s.review_status) : ""}</span>
 			<span>${__("Opened")}</span><span>${S.datetime(s.opening_datetime) || "—"}</span>

@@ -92,7 +92,7 @@
   },
   {
    "default": "0",
-   "description": "Every checkout on this profile must use a terminal with an open counter session.",
+   "description": "Every checkout on this profile must use a POS counter with an open counter session.",
    "fieldname": "require_counter_session",
    "fieldtype": "Check",
    "label": "Require Counter Session"
@@ -102,7 +102,7 @@
  "index_web_pages_for_search": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-14 00:40:05.074315",
+ "modified": "2026-12-14 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS Profile",

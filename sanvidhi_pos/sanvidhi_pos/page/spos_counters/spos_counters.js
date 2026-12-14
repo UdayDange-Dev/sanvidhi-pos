@@ -1,11 +1,11 @@
 // Copyright (c) 2026, AGRI SMART FARM SOLUTIONS LLP and contributors
 // For license information, please see license.txt
 //
-// Counter Management: terminals, open counter sessions with live drawer figures, and closed sessions
+// POS Counter Management: POS counters (terminals), open counter sessions with live drawer figures, and closed sessions
 // with their cash differences for review. Cash drawer tracking only: no settlement between businesses.
 
 frappe.pages["spos-counters"].on_page_load = function (wrapper) {
-	const page = frappe.ui.make_app_page({ parent: wrapper, title: __("Counter Management"), single_column: true });
+	const page = frappe.ui.make_app_page({ parent: wrapper, title: __("POS Counter Management"), single_column: true });
 	$(wrapper).find(".layout-main-section").addClass("spos-page");
 	frappe.breadcrumbs.add("Sanvidhi POS");
 	frappe.require(["/assets/sanvidhi_pos/js/sanvidhi_pos/common.js", "/assets/sanvidhi_pos/css/sanvidhi_pos.css"], () => {
@@ -29,7 +29,7 @@ class SposCounters {
 			<div class="spos-note">${__("Physical cash at each counter: opening float, cash sales, cash in and out, refunds, and the count at closing. UPI, card and other non-cash payments are shown but never counted as drawer cash. This is not settlement between businesses.")}</div>
 			<div class="spos-kpi-grid spos-counter-kpis"></div>
 			<section class="spos-card spos-panel"><header><h5>${__("Open Counters")}</h5></header><div class="spos-active"></div></section>
-			<section class="spos-card spos-panel"><header><h5>${__("Terminals")}</h5></header><div class="spos-terminals"></div></section>
+			<section class="spos-card spos-panel"><header><h5>${__("POS Counters")}</h5></header><div class="spos-terminals"></div></section>
 			<section class="spos-card spos-panel"><header><h5>${__("Latest Closings")}</h5>
 				<label class="checkbox-inline spos-muted" style="margin:0"><input type="checkbox" class="spos-only-issues"> ${__("Only discrepancies or pending review")}</label></header>
 				<div class="spos-closed"></div></section>
@@ -59,7 +59,7 @@ class SposCounters {
 		const kpi = (label, value, sub, cls = "") => `<div class="spos-card spos-kpi ${cls}"><div class="spos-kpi-label" title="${S.esc(label)}">${S.esc(label)}</div>
 			<div class="spos-kpi-value">${value}</div><div class="spos-kpi-sub">${sub ? S.esc(sub) : "&nbsp;"}</div></div>`;
 		this.$body.find(".spos-counter-kpis").html([
-			kpi(__("Open Counters"), S.esc(d.active.length), d.scope === "mine" ? __("Yours") : __("All terminals")),
+			kpi(__("Open Counters"), S.esc(d.active.length), d.scope === "mine" ? __("Yours") : __("All POS counters")),
 			kpi(__("Expected Cash in Drawers"), this.sum_html(d.active, "expected_cash"), __("Open counters, live")),
 			kpi(__("Cash Sales (Open)"), this.sum_html(d.active, "cash_sales"), __("Counted drawer cash")),
 			kpi(__("Cash Out (Open)"), this.sum_html(d.active, "cash_out"), __("Including petty cash")),
@@ -108,11 +108,11 @@ class SposCounters {
 	render_terminals() {
 		const S = this.S;
 		const rows = this.data.terminals;
-		if (!rows.length) return this.$body.find(".spos-terminals").html(S.empty_state(__("No terminal is configured. Create one under POS Terminals."), "monitor"));
+		if (!rows.length) return this.$body.find(".spos-terminals").html(S.empty_state(__("No POS counter is configured. Create one under POS Counters."), "monitor"));
 		const can_sell = frappe.user.has_role(["Sanvidhi POS Cashier", "Sanvidhi POS Manager", "Sanvidhi POS Administrator", "System Manager"]);
 		this.$body.find(".spos-terminals").html(`<div class="spos-table-wrap"><table class="spos-table spos-table-fixed spos-min-560">
 			<colgroup><col style="width:24%"><col style="width:20%"><col style="width:18%"><col style="width:20%"><col style="width:18%"></colgroup>
-			<thead><tr><th>${__("Terminal")}</th><th>${__("POS Profile")}</th><th>${__("Location")}</th><th>${__("Counter")}</th><th></th></tr></thead><tbody>
+			<thead><tr><th>${__("POS Counter")}</th><th>${__("POS Profile")}</th><th>${__("Location")}</th><th>${__("Session")}</th><th></th></tr></thead><tbody>
 			${rows.map((t) => `<tr><td><b>${S.esc(t.terminal_name)}</b><div class="spos-muted">${S.esc(t.name)}</div></td>
 				<td class="spos-ellipsis">${S.text(t.pos_profile)}</td><td class="spos-ellipsis">${S.text(t.location)}</td>
 				<td>${t.open_sessions.length ? t.open_sessions.map((n) => `<a href="#" data-session="${S.esc(n)}">${S.esc(n)}</a>`).join("<br>") : `<span class="spos-muted">${t.require_counter_session ? __("Closed") : __("No session required")}</span>`}</td>
@@ -128,7 +128,7 @@ class SposCounters {
 		if (!rows.length) return this.$body.find(".spos-closed").html(S.empty_state(only ? __("No discrepancies or sessions waiting for review.") : __("No closed counter sessions yet."), "check"));
 		this.$body.find(".spos-closed").html(`<div class="spos-table-wrap"><table class="spos-table spos-table-fixed spos-min-760">
 			<colgroup><col style="width:16%"><col style="width:16%"><col style="width:13%"><col style="width:13%"><col style="width:13%"><col style="width:16%"><col style="width:13%"></colgroup>
-			<thead><tr><th>${__("Session")}</th><th>${__("Terminal / Cashier")}</th><th>${__("Closed")}</th><th class="text-right">${__("Expected")}</th>
+			<thead><tr><th>${__("Session")}</th><th>${__("POS Counter / Cashier")}</th><th>${__("Closed")}</th><th class="text-right">${__("Expected")}</th>
 				<th class="text-right">${__("Counted")}</th><th class="text-right">${__("Variance")}</th><th class="text-right">${__("Review")}</th></tr></thead><tbody>
 			${rows.map((c) => `<tr class="spos-click" data-session="${S.esc(c.name)}"><td><b>${S.esc(c.name)}</b></td>
 				<td class="spos-ellipsis">${S.esc(this.terminal_name(c.terminal))}<div class="spos-muted spos-ellipsis">${S.esc(c.cashier_name)}</div></td>

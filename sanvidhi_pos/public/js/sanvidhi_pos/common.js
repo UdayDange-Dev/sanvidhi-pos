@@ -185,13 +185,13 @@
 	function nav_buttons(page, current) {
 		const links = [
 			["sanvidhi-pos-home", __("Home")],
-			["spos-terminal", __("Terminal")],
+			["spos-terminal", __("POS Counter")],
 			["spos-transactions", __("Transactions")],
 			["spos-recovery", __("Recovery")],
 			["spos-returns", __("Returns")],
 			["spos-products", __("Products")],
 			["spos-customers", __("Customers")],
-			["spos-counters", __("Counters")],
+			["spos-counters", __("POS Counter Management")],
 			["List/Sanvidhi Site Connection", __("Site Connections")],
 		];
 		links

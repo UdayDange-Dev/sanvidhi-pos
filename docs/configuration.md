@@ -8,7 +8,7 @@ warehouses, price lists, taxes or credentials is in code.
 | Role | Can |
 |---|---|
 | **Sanvidhi POS Administrator** | Everything below, plus Site Connections (incl. credentials), Settings, trusted hosts. |
-| **Sanvidhi POS Manager** | Profiles, terminals, customer mappings; retry failed checkouts; returns; sees all transactions and the audit log. |
+| **Sanvidhi POS Manager** | Profiles, POS counters, customer mappings; retry failed checkouts; returns; sees all transactions and the audit log. |
 | **Sanvidhi POS Cashier** | Sell on the profiles they belong to: products, cart, customers, checkout, receipts, recording payments. Sees only their own transactions. |
 | **Sanvidhi POS Auditor** | Read-only: dashboard, every transaction, invoice batches, audit log, recovery queue. Cannot sell, retry or change anything. |
 
@@ -42,21 +42,21 @@ A profile is a selling configuration. Each one has:
 
 Discounts are percentages sent to ERPNext as input; ERPNext applies them and its pricing rules.
 
-## POS Terminals
+## POS Counters
 
-A terminal names a physical counter and binds it to a profile; the terminal is recorded on each
-transaction.
+A POS counter (DocType `Sanvidhi POS Terminal`) names a physical counter and binds it to a profile; the POS
+counter is recorded on each transaction.
 
 - **Require Counter Session** (default on): checkout and cash payments need an open counter session on this
-  terminal. The same switch exists on the POS profile.
-- **Allow Multiple Sessions**: more than one open session on the terminal at a time (off by default).
+  POS counter. The same switch exists on the POS profile.
+- **Allow Multiple Sessions**: more than one open session on the POS counter at a time (off by default).
 
 See [cash-counter.md](cash-counter.md).
 
 ## Customer mappings
 
 A local Customer on the POS site is linked to a customer on each business site through **Sanvidhi Customer
-Mapping**. Mappings are created only explicitly — from the terminal's customer dialog or the Customers page:
+Mapping**. Mappings are created only explicitly — from the POS Counter page's customer dialog or the Customers page:
 
 - **Link** to an existing remote customer (searched and verified on that site), or
 - **Create** the customer on that site (only if the connection allows customer creation; the site applies

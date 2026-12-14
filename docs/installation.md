@@ -57,5 +57,5 @@ business sites: their Sales Invoices, customers and credit notes are ordinary ER
 
 1. Give users their roles (see [configuration.md](configuration.md)).
 2. Connect each business site ([site-connection-guide.md](site-connection-guide.md)).
-3. Create a POS Profile and, optionally, Terminals.
+3. Create a POS Profile and, optionally, POS Counters.
 4. Open **Sanvidhi POS** in the Desk sidebar or the Apps screen.
