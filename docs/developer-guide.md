@@ -62,6 +62,36 @@ same transaction waits up to 3 seconds and is then refused with `TransactionBusy
 busy transaction and look again on their next run. Take the guard before the row lock. The lock expires after
 10 minutes if its worker dies.
 
+## Indexes
+
+Besides Frappe's defaults, these indexes back the busiest queries (audit finding M3):
+
+| Table | Index | Columns | Used by |
+|---|---|---|---|
+| `tabSanvidhi Invoice Batch` | `transaction_index` | `transaction` | A transaction's invoices (every checkout step, status, detail page) |
+| `tabSanvidhi Invoice Batch` | `status_submitted_on_index` | `status, submitted_on` | Dashboard invoices submitted today; due retries |
+| `tabSanvidhi Invoice Batch` | `status_modified_index` | `status, modified` | Invoice Recovery batch list |
+| `tabSanvidhi POS Transaction` | `status_confirmed_on_index` | `status, confirmed_on` | Dashboard counts by status; status filters |
+| `tabSanvidhi POS Transaction` | `status_modified_index` | `status, modified` | Invoice Recovery transaction list; stuck-checkout and stale-preview jobs |
+| `tabSanvidhi POS Transaction` | `cashier_status_index` | `cashier, status` | A cashier's held carts |
+| `tabSanvidhi Operation Log` | `transaction_ref_index` | `transaction_ref` | Audit history of a transaction |
+
+Single-column indexes are `search_index` on the field in the DocType JSON. Composite ones are created by
+`on_doctype_update()` in the DocType's controller (`frappe.db.add_index`), which Frappe runs when the DocType is
+synced; change the DocType's `modified` value when you add one so `bench migrate` syncs it. Both skip an index
+that already exists, so migrate can run any number of times. MariaDB builds them online (reads and writes go
+on; a short metadata lock at the start and end waits for long-running queries on the table), so in production
+run the migration outside shop hours.
+
+**Rollback** (online, no data change). Remove the `search_index` flags and the `add_index` calls first, or the
+next migrate recreates them, then:
+
+```sql
+ALTER TABLE `tabSanvidhi Invoice Batch` DROP INDEX `transaction_index`, DROP INDEX `status_submitted_on_index`, DROP INDEX `status_modified_index`;
+ALTER TABLE `tabSanvidhi POS Transaction` DROP INDEX `status_confirmed_on_index`, DROP INDEX `status_modified_index`, DROP INDEX `cashier_status_index`;
+ALTER TABLE `tabSanvidhi Operation Log` DROP INDEX `transaction_ref_index`;
+```
+
 ## Background jobs
 
 Submission, retries and sync run with `frappe.enqueue`. Tests and scripts set `frappe.flags.sanvidhi_pos_sync = True`

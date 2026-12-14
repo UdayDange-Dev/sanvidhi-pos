@@ -8,6 +8,16 @@ from frappe.model.document import Document
 from sanvidhi_pos.utils.idempotency import new_transaction_uuid
 
 
+def on_doctype_update():
+	"""Composite indexes (applied by bench migrate; see docs/developer-guide.md#indexes)."""
+	# Dashboard: transactions confirmed today, by status.
+	frappe.db.add_index("Sanvidhi POS Transaction", ["status", "confirmed_on"], "status_confirmed_on_index")
+	# Invoice Recovery, stuck-checkout and stale-preview jobs: transactions by status, by last change.
+	frappe.db.add_index("Sanvidhi POS Transaction", ["status", "modified"], "status_modified_index")
+	# A cashier's held carts.
+	frappe.db.add_index("Sanvidhi POS Transaction", ["cashier", "status"], "cashier_status_index")
+
+
 class SanvidhiPOSTransaction(Document):
 	"""One checkout (sale or return). Changed only through sanvidhi_pos.services."""
 
