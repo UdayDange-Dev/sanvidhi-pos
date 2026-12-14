@@ -20,15 +20,16 @@ class SposProducts {
 		this.S.nav_buttons(page, "spos-products");
 		this.start = 0;
 		this.rows = [];
-		this.$body = $(`<div>
+		this.$body = $(`<div class="spos-stack">
 			<div class="spos-toolbar">
-				<input type="search" class="form-control spos-q" placeholder="${__("Name, code or barcode")}">
-				<select class="form-control spos-site"><option value="">${__("All businesses")}</option></select>
-				<select class="form-control spos-group"><option value="">${__("All item groups")}</option></select>
-				<label class="checkbox-inline spos-muted" style="margin:0"><input type="checkbox" class="spos-instock"> ${__("In stock only")}</label>
+				<input type="search" class="form-control spos-q" placeholder="${__("Name, code or barcode")}" aria-label="${__("Search products")}">
+				<select class="form-control spos-site" aria-label="${__("Business")}"><option value="">${__("All businesses")}</option></select>
+				<select class="form-control spos-group" aria-label="${__("Item group")}"><option value="">${__("All item groups")}</option></select>
+				<label class="spos-check"><input type="checkbox" class="spos-instock"> ${__("In stock only")}</label>
 			</div>
 			<div class="spos-note">${__("Prices and stock shown here are a cache of each business's own figures (time of last refresh shown per item). Checkout always asks the business again.")}</div>
-			<div class="spos-card"><div class="spos-rows"></div><div class="spos-more"></div></div>
+			<section class="spos-card spos-panel"><header><h5>${__("Products")} <span class="spos-count is-info spos-shown"></span></h5></header>
+				<div class="spos-rows"></div><div class="spos-more"></div></section>
 		</div>`).appendTo(page.main);
 		this.$body.find("input, select").on("input change", frappe.utils.debounce(() => this.load(true), 300));
 		this.$body.find(".spos-more").on("click", "button", () => this.load(false));
@@ -67,19 +68,23 @@ class SposProducts {
 		});
 		this.rows = this.rows.concat(r.items);
 		this.start += r.items.length;
+		f(".spos-shown").text(this.rows.length);
 		f(".spos-rows").html(this.rows.length
-			? `<table class="spos-table"><thead><tr><th>${__("Item")}</th><th>${__("Business")}</th><th>${__("Group")}</th><th>${__("UOM")}</th><th>${__("Barcodes")}</th>
-				<th class="text-right">${__("Selling price")}</th><th class="text-right">${__("Stock")}</th><th>${__("Warehouse")}</th><th>${__("Refreshed")}</th></tr></thead><tbody>
-				${this.rows.map((p) => `<tr><td><b>${S.esc(p.item_name)}</b><div class="spos-muted">${S.esc(p.item_code)}</div>
-						${p.description ? `<div class="spos-muted" style="max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${S.esc(p.description)}</div>` : ""}</td>
-					<td>${S.site_badge(p.site_name, p.site_connection)}</td><td>${S.esc(p.item_group || "")}</td>
-					<td>${(p.uoms || []).map((u) => S.esc(u.uom) + (u.conversion_factor !== 1 ? ` (×${S.esc(u.conversion_factor)})` : "")).join(", ")}</td>
-					<td class="spos-muted">${(p.barcodes || []).map(S.esc).join("<br>")}</td>
-					<td class="text-right">${p.has_price ? S.money(p.selling_rate, p.currency) : `<span class="spos-stock-out">${__("No price")}</span>`}</td>
-					<td class="text-right">${p.is_stock_item ? S.esc(flt(p.stock_qty)) : `<span class="spos-muted">${__("n/a")}</span>`}</td>
-					<td class="spos-muted">${S.esc(p.warehouse || "")}</td><td class="spos-muted">${S.when(p.fetched_at)}</td></tr>`).join("")}
-				</tbody></table>`
-			: S.empty_state(__("No products. Configure a business site and synchronise its products.")));
-		f(".spos-more").html(r.has_more ? `<div class="spos-more"><button class="btn btn-default btn-sm">${__("Load more")}</button></div>` : "");
+			? S.table({
+				cols: [{ label: __("Item") }, { label: __("Business") }, { label: __("Group") }, { label: __("UOM") },
+					{ label: __("Selling price"), cls: "text-right" }, { label: __("Stock"), cls: "text-right" }],
+				min: 740,
+				rows: this.rows.map((p) => [
+					`<b>${S.esc(p.item_name)}</b><div class="spos-muted">${S.esc(p.item_code)}${(p.barcodes || []).length ? ` · ${__("Barcode")}: ${(p.barcodes || []).map(S.esc).join(", ")}` : ""}</div>${p.description ? `<div class="spos-muted spos-desc" title="${S.esc(p.description)}">${S.esc(p.description)}</div>` : ""}`,
+					S.site_badge(p.site_name, p.site_connection),
+					S.esc(p.item_group || "—"),
+					(p.uoms || []).map((u) => S.esc(u.uom) + (u.conversion_factor !== 1 ? ` (×${S.esc(u.conversion_factor)})` : "")).join(", ") || "—",
+					p.has_price ? S.money(p.selling_rate, p.currency) : `<span class="spos-stock-out">${__("No price")}</span>`,
+					`${p.is_stock_item ? S.esc(flt(p.stock_qty)) : `<span class="spos-muted">${__("n/a")}</span>`}
+						<div class="spos-muted spos-xs">${S.esc(p.warehouse || "")}${p.warehouse ? " · " : ""}${__("refreshed {0}", [S.when(p.fetched_at)])}</div>`,
+				]),
+			})
+			: S.empty_state(__("No products. Configure a business site and synchronise its products."), "stock"));
+		f(".spos-more").html(r.has_more ? `<button class="btn btn-default btn-sm">${__("Load more")}</button>` : "");
 	}
 }

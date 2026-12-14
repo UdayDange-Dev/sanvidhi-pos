@@ -43,6 +43,9 @@ class SposTerminal {
 	make_layout() {
 		const S = this.S;
 		this.page.set_secondary_action(__("Held Carts"), () => this.show_held());
+		// Tablets and phones: the cart is below the products, so the header carries a jump to it (hidden on desktop).
+		this.page.btn_primary.addClass("spos-cart-jump");
+		this.update_cart_jump(0);
 		this.page.add_menu_item(__("Switch POS Profile"), () => this.choose_profile(true));
 		this.page.add_menu_item(__("Switch POS Counter"), () => this.choose_terminal(true));
 		this.page.add_menu_item(__("Open Counter"), () => this.open_counter());
@@ -59,11 +62,11 @@ class SposTerminal {
 				<div class="spos-left">
 					<div class="spos-search-row">
 						<input type="search" class="form-control spos-search" autocomplete="off"
-							placeholder="${__("Search items or scan a barcode")}  ( / )">
-						<select class="form-control spos-site-filter"><option value="">${__("All businesses")}</option></select>
+							placeholder="${__("Search items or scan a barcode")}  ( / )" aria-label="${__("Search items or scan a barcode")}">
+						<select class="form-control spos-site-filter" aria-label="${__("Business")}"><option value="">${__("All businesses")}</option></select>
 					</div>
 					<div class="spos-toolbar">
-						<label class="checkbox-inline spos-muted" style="margin:0"><input type="checkbox" class="spos-instock"> ${__("In stock only")}</label>
+						<label class="spos-check"><input type="checkbox" class="spos-instock"> ${__("In stock only")}</label>
 						<span class="spos-muted spos-result-info"></span>
 					</div>
 					<div class="spos-chips"></div>
@@ -73,7 +76,7 @@ class SposTerminal {
 				<div class="spos-right">
 					<div class="spos-card spos-cart">
 						<div class="spos-cart-head">
-							<h5 style="margin:0">${__("Cart")} <span class="spos-muted spos-cart-ref"></span></h5>
+							<h5>${__("Cart")} <span class="spos-muted spos-cart-ref"></span></h5>
 							<span class="spos-muted spos-profile-name"></span>
 						</div>
 						<div class="spos-counter-bar"></div>
@@ -92,7 +95,7 @@ class SposTerminal {
 						<div class="spos-actions">
 							<button class="btn btn-default spos-clear-btn">${__("Clear")}</button>
 							<button class="btn btn-default spos-hold-btn">${__("Hold")}<span class="spos-kbd">F8</span></button>
-							<button class="btn btn-primary spos-checkout-btn">${__("Checkout")}<span class="spos-kbd" style="color:inherit">F9</span></button>
+							<button class="btn btn-primary spos-checkout-btn">${__("Checkout")}<span class="spos-kbd is-inverse">F9</span></button>
 						</div>
 					</div>
 				</div>
@@ -301,7 +304,7 @@ class SposTerminal {
 						title="${S.esc(p.item_name)} (${S.esc(p.item_code)})">
 						<div class="spos-thumb">${thumb}</div>
 						<div class="spos-pname">${S.esc(p.item_name)}</div>
-						<div class="spos-muted" style="font-size:11px">${S.esc(p.item_code)}</div>
+						<div class="spos-muted spos-xs">${S.esc(p.item_code)}</div>
 						<div>${S.site_badge(p.site_name, p.site_connection)}</div>
 						<div class="spos-pmeta">
 							<span class="spos-price">${p.has_price ? S.money(p.selling_rate, p.currency) : `<span class="spos-stock-out">${__("No price")}</span>`}</span>
@@ -337,9 +340,9 @@ class SposTerminal {
 		const d = new frappe.ui.Dialog({ title: __("Which business?"), fields: [{ fieldtype: "HTML", fieldname: "list" }] });
 		d.fields_dict.list.$wrapper.html(
 			matches
-				.map((p, i) => `<button class="btn btn-default btn-block text-left spos-pick" data-i="${i}" style="margin-bottom:6px">
+				.map((p, i) => `<button class="btn btn-default btn-block spos-pick" data-i="${i}">
 					${this.S.site_badge(p.site_name, p.site_connection)} <b>${this.S.esc(p.item_name)}</b>
-					<span class="pull-right">${this.S.money(p.selling_rate, p.currency)}</span></button>`)
+					<span>${this.S.money(p.selling_rate, p.currency)}</span></button>`)
 				.join("")
 		);
 		d.fields_dict.list.$wrapper.on("click", ".spos-pick", (e) => {
@@ -467,6 +470,7 @@ class SposTerminal {
 		const by_currency = {};
 		this.lines.forEach((l) => (by_currency[l.currency || ""] = (by_currency[l.currency || ""] || 0) + this.line_total(l)));
 		this.$body.find(".spos-total-qty").text(flt(qty));
+		this.update_cart_jump(qty);
 		this.$body.find(".spos-est-total").html(Object.entries(by_currency).map(([c, v]) => S.money(v, c)).join(" + ") || "—");
 		this.$body.find(".spos-cart-ref").text(this.txn ? `· ${this.txn}` : "");
 		this.$body.find(".spos-checkout-btn").prop("disabled", !this.lines.length);
@@ -484,15 +488,24 @@ class SposTerminal {
 		const low = l.is_stock_item && this.stock_needed(l) > flt(l.stock_qty) ? `<span class="spos-stock-out">${__("Only {0} in stock", [flt(l.stock_qty)])}</span>` : "";
 		return `<div class="spos-line" data-line="${i}">
 			<div><div class="spos-lname" title="${S.esc(l.item_name)}">${S.esc(l.item_name)}</div>
-				<div class="spos-muted" style="font-size:11px">${S.esc(l.item_code)} · ${S.money(this.line_rate(l), l.currency)}</div></div>
+				<div class="spos-muted spos-xs">${S.esc(l.item_code)} · ${S.money(this.line_rate(l), l.currency)}</div></div>
 			<div class="spos-qty">
 				<button class="btn btn-default spos-dec" aria-label="${__("Decrease")}">−</button>
 				<input type="number" class="form-control spos-qty-input" min="0" step="any" value="${flt(l.qty)}" aria-label="${__("Quantity")}">
 				<button class="btn btn-default spos-inc" aria-label="${__("Increase")}">+</button>
 			</div>
 			<div class="spos-line-total">${S.money(this.line_total(l), l.currency)}</div>
-			<div class="spos-line-tools">${uoms}${disc}${low}<a class="spos-remove text-danger" style="margin-left:auto" role="button">${__("Remove")}</a></div>
+			<div class="spos-line-tools">${uoms}${disc}${low}<a class="spos-remove text-danger" role="button" tabindex="0">${__("Remove")}</a></div>
 		</div>`;
+	}
+
+	update_cart_jump(qty) {
+		if (this.cart_jump_qty === qty) return;
+		this.cart_jump_qty = qty;
+		this.page.set_primary_action(qty ? __("Cart · {0}", [flt(qty)]) : __("Cart"), () => {
+			const cart = this.$body.find(".spos-cart")[0];
+			if (cart) cart.scrollIntoView({ block: "start" });
+		}, "shopping-cart");
 	}
 
 	render_customer() {
@@ -1024,19 +1037,20 @@ class SposTerminal {
 		const name = S.esc(this.terminal.terminal_name);
 		const $bar = this.$body.find(".spos-counter-bar");
 		if (!c.session) {
-			$bar.html(`${frappe.utils.icon("lock", "sm")} <span class="spos-counter-label"><a data-counter="terminal">${name}</a></span>
-				${c.requires_session ? S.indicator("Closed") : `<span class="spos-muted">${__("No session (optional)")}</span>`}
-				<button class="btn btn-primary" data-counter="open">${__("Open Counter")}</button>`);
+			$bar.html(`<div class="spos-counter-info">${frappe.utils.icon("lock", "sm")} <span class="spos-counter-label"><a data-counter="terminal" title="${name}">${name}</a></span>
+					${c.requires_session ? S.indicator("Closed") : `<span class="spos-muted">${__("No session (optional)")}</span>`}</div>
+				<div class="spos-counter-actions"><button class="btn btn-primary" data-counter="open">${__("Open Counter")}</button></div>`);
 			return;
 		}
 		const sum = c.session.summary;
-		$bar.html(`${frappe.utils.icon("wallet", "sm")} <span class="spos-counter-label"><a data-counter="terminal">${name}</a></span> ${S.indicator("Open")}
-			<span class="spos-muted">${__("Expected cash")}: <b>${S.money(sum.expected_cash, sum.currency)}</b></span>
-			<span style="margin-left:auto"></span>
-			<button class="btn btn-default" data-counter="in">${__("Cash In")}</button>
-			<button class="btn btn-default" data-counter="out">${__("Cash Out")}</button>
-			<button class="btn btn-default" data-counter="details">${__("Details")}</button>
-			<button class="btn btn-default" data-counter="close">${__("Close")}</button>`);
+		$bar.html(`<div class="spos-counter-info">${frappe.utils.icon("wallet", "sm")} <span class="spos-counter-label"><a data-counter="terminal" title="${name}">${name}</a></span> ${S.indicator("Open")}</div>
+			<div class="spos-counter-cash spos-muted">${__("Expected cash")}: <b>${S.money(sum.expected_cash, sum.currency)}</b></div>
+			<div class="spos-counter-actions">
+				<button class="btn btn-default" data-counter="in">${__("Cash In")}</button>
+				<button class="btn btn-default" data-counter="out">${__("Cash Out")}</button>
+				<button class="btn btn-default" data-counter="details">${__("Details")}</button>
+				<button class="btn btn-default" data-counter="close">${__("Close")}</button>
+			</div>`);
 	}
 
 	async ensure_counter() {

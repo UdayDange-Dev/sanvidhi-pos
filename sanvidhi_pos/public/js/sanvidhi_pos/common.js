@@ -157,6 +157,52 @@
 		</ul></div>`;
 	}
 
+	// A card with a title row (optional count badge and tools on the right) and a body.
+	function panel({ title = "", body = "", tools = "", count = null, count_state = "info", cls = "" }) {
+		const head = title || tools
+			? `<header><h5>${title}${count != null && count !== "" ? ` <span class="spos-count is-${count_state}">${esc(count)}</span>` : ""}</h5>
+				${tools ? `<div class="spos-panel-tools">${tools}</div>` : ""}</header>`
+			: "";
+		return `<section class="spos-card spos-panel ${cls}">${head}${body}</section>`;
+	}
+
+	// One table builder for every page. cols: [{label, cls, width}]; rows: arrays of cell HTML (already escaped).
+	// Each cell carries its column label. A stackable table never scrolls sideways: when it does not fit its own
+	// box (a side panel, a tablet, a phone) each row becomes a block of "label  value" lines (see fit_table).
+	// min: a minimum width, used only by fixed-layout tables (which otherwise always "fit" by truncating).
+	function table({ cols, rows, row_attr = () => "", min = 0, stack = true, fixed = false, cls = "" }) {
+		const widths = cols.some((c) => c.width) ? `<colgroup>${cols.map((c) => `<col${c.width ? ` style="width:${c.width}"` : ""}>`).join("")}</colgroup>` : "";
+		const head = `<thead><tr>${cols.map((c) => `<th class="${c.cls || ""}">${c.label ? esc(c.label) : ""}</th>`).join("")}</tr></thead>`;
+		const body = rows.map((r, i) => `<tr ${row_attr(i)}>${r.map((cell, j) => `<td class="${(cols[j] && cols[j].cls) || ""}" data-label="${esc((cols[j] && cols[j].label) || "")}"><span class="spos-cell">${cell == null ? "" : cell}</span></td>`).join("")}</tr>`).join("");
+		const classes = ["spos-table", stack ? "spos-stack-sm" : "", fixed ? "spos-table-fixed" : "", cls].filter(Boolean).join(" ");
+		return `<div class="spos-table-wrap"><table class="${classes}"${min ? ` style="--spos-min:${Number(min)}px"` : ""}>${widths}${head}<tbody>${body}</tbody></table></div>`;
+	}
+
+	// Measure each stackable table against its box whenever the box changes width: table if it fits, stacked rows if not.
+	function fit_table(wrap) {
+		const t = wrap.querySelector(":scope > table.spos-stack-sm");
+		if (!t) return;
+		wrap.classList.remove("is-stacked");
+		if (t.scrollWidth > wrap.clientWidth + 1) wrap.classList.add("is-stacked");
+	}
+	if (!window.spos_table_fitter && window.ResizeObserver && window.MutationObserver) {
+		const widths = new WeakMap();
+		const ro = new ResizeObserver((entries) => entries.forEach((e) => {
+			const w = Math.round(e.contentRect.width);
+			if (widths.get(e.target) === w) return; // height changes (stacking itself) do not re-measure
+			widths.set(e.target, w);
+			fit_table(e.target);
+		}));
+		const watch = () => document.querySelectorAll(".spos-table-wrap:not([data-fit])").forEach((w) => {
+			w.dataset.fit = "1";
+			fit_table(w);
+			ro.observe(w);
+		});
+		window.spos_table_fitter = new MutationObserver(watch);
+		window.spos_table_fitter.observe(document.body, { childList: true, subtree: true });
+		watch();
+	}
+
 	function receipt_html(r) {
 		const businesses = (r.businesses || [])
 			.map(
@@ -291,6 +337,8 @@
 		kpi_card,
 		tile,
 		link_group,
+		panel,
+		table,
 		receipt_html,
 		show_receipt,
 		print_receipt,

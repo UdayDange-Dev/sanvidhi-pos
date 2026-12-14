@@ -20,22 +20,26 @@ class SposCustomers {
 		this.S = window.spos;
 		this.S.nav_buttons(page, "spos-customers");
 		page.set_primary_action(__("New Customer"), () => this.create_local());
-		this.$body = $(`<div class="spos-grid" style="grid-template-columns:minmax(260px,1fr) minmax(0,2fr)">
-			<div class="spos-card"><input type="search" class="form-control spos-q" placeholder="${__("Name, mobile or email")}" style="margin-bottom:8px"><div class="spos-list"></div></div>
-			<div class="spos-card spos-detail">${this.S.empty_state(__("Select a customer to see how it is linked on each business."), "users")}</div>
-		</div>`).appendTo(page.main);
+		this.$body = $(`<div class="spos-stack"><div class="spos-split is-master">
+			<div><section class="spos-card spos-panel"><header><h5>${__("Customers")} <span class="spos-count is-info spos-shown"></span></h5></header>
+				<input type="search" class="form-control spos-q" placeholder="${__("Name, mobile or email")}" aria-label="${__("Search customers")}">
+				<div class="spos-list"></div></section></div>
+			<div><section class="spos-card spos-panel spos-detail">${this.S.empty_state(__("Select a customer to see how it is linked on each business."), "customer")}</section></div>
+		</div></div>`).appendTo(page.main);
 		this.$body.find(".spos-q").on("input", frappe.utils.debounce(() => this.search(), 250));
 		this.$body.on("click", "tr[data-i]", (e) => this.open(this.rows[Number($(e.currentTarget).attr("data-i"))]));
+		this.$body.on("keydown", "tr[data-i]", (e) => e.key === "Enter" && this.open(this.rows[Number($(e.currentTarget).attr("data-i"))]));
 		this.search();
 	}
 
 	async search() {
 		const S = this.S;
 		this.rows = await S.get("customers.search_customers", { query: this.$body.find(".spos-q").val(), limit: 50 });
+		this.$body.find(".spos-shown").text(this.rows.length);
 		this.$body.find(".spos-list").html(this.rows.length
-			? `<table class="spos-table">${this.rows.map((r, i) => `<tr class="spos-click" data-i="${i}"><td><b>${S.esc(r.customer_name)}</b>
-				<div class="spos-muted">${S.esc([r.mobile_no, r.email_id].filter(Boolean).join(" · "))}</div></td></tr>`).join("")}</table>`
-			: S.empty_state(__("No customers found.")));
+			? `<table class="spos-table spos-customer-list"><tbody>${this.rows.map((r, i) => `<tr class="spos-click ${this.customer && this.customer.name === r.name ? "is-active" : ""}" tabindex="0" data-i="${i}" data-name="${S.esc(r.name)}"><td><b>${S.esc(r.customer_name)}</b>
+				<div class="spos-muted spos-ellipsis">${S.esc([r.mobile_no, r.email_id].filter(Boolean).join(" · ")) || "—"}</div></td></tr>`).join("")}</tbody></table>`
+			: S.empty_state(__("No customers found."), "customer"));
 	}
 
 	create_local() {
@@ -62,16 +66,24 @@ class SposCustomers {
 		this.customer = customer;
 		const rows = await S.get("customers.get_customer_sites", { customer: customer.name });
 		const $d = this.$body.find(".spos-detail");
-		$d.html(`<h5>${S.esc(customer.customer_name)} <span class="spos-muted">${S.esc(customer.name)}</span>
-				<a class="small" href="/desk/customer/${encodeURIComponent(customer.name)}">${__("open")}</a></h5>
+		this.$body.find(".spos-customer-list tr").removeClass("is-active").filter((_, el) => el.dataset.name === customer.name).addClass("is-active");
+		$d.html(`<header><h5 class="spos-ellipsis">${S.esc(customer.customer_name)} <span class="spos-muted">${S.esc(customer.name)}</span></h5>
+				<div class="spos-panel-tools"><a href="/desk/customer/${encodeURIComponent(customer.name)}">${__("Open customer")}</a></div></header>
 			<div class="spos-note">${__("A sale to this customer can only be invoiced on businesses where the customer is linked. Without a customer, each business's walk-in customer is used.")}</div>
-			<table class="spos-table"><thead><tr><th>${__("Business")}</th><th>${__("Customer on that business")}</th><th>${__("How")}</th><th></th></tr></thead><tbody>
-			${rows.map((r) => `<tr><td>${S.site_badge(r.site_name, r.site_connection)}</td>
-				<td>${r.mapped ? `<b>${S.esc(r.remote_customer)}</b><div class="spos-muted">${S.esc(r.remote_customer_name || "")}</div>` : `<span class="spos-muted">${__("Not linked")}</span>`}</td>
-				<td class="spos-muted">${S.esc(__(r.mapping_source || ""))}</td>
-				<td class="text-right"><button class="btn btn-xs btn-default spos-link" data-site="${S.esc(r.site_connection)}" data-name="${S.esc(r.site_name)}" data-create="${r.allow_customer_creation ? 1 : 0}">
-					${r.mapped ? __("Change") : __("Link")}</button></td></tr>`).join("") || `<tr><td colspan="4">${S.empty_state(__("No business sites are enabled."))}</td></tr>`}
-			</tbody></table>`);
+			${rows.length
+				? S.table({
+					cols: [{ label: __("Business") }, { label: __("Customer on that business") }, { label: __("How") }, { label: "", cls: "text-right" }],
+					min: 560,
+					rows: rows.map((r) => [
+						S.site_badge(r.site_name, r.site_connection),
+						r.mapped ? `<b>${S.esc(r.remote_customer)}</b><div class="spos-muted">${S.esc(r.remote_customer_name || "")}</div>` : `<span class="spos-muted">${__("Not linked")}</span>`,
+						`<span class="spos-muted">${S.esc(__(r.mapping_source || "—"))}</span>`,
+						`<button class="btn btn-xs btn-default spos-link" data-site="${S.esc(r.site_connection)}" data-name="${S.esc(r.site_name)}" data-create="${r.allow_customer_creation ? 1 : 0}">${r.mapped ? __("Change") : __("Link")}</button>`,
+					]),
+				})
+				: S.empty_state(__("No business sites are enabled."), "integration")}`);
+		// stacked layout (tablets, phones): the detail is below the list, so bring it into view
+		if (window.matchMedia("(max-width: 992px)").matches) $d[0].scrollIntoView({ block: "start" });
 		$d.find(".spos-link").on("click", (e) => {
 			const $b = $(e.currentTarget);
 			this.link($b.attr("data-site"), $b.attr("data-name"), $b.attr("data-create") === "1");

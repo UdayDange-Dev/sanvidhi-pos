@@ -47,9 +47,26 @@ A card turns red or amber with a word ("Needs retry", "Action needed",
 
 ## Design system
 
-Shared styles live in `public/css/sanvidhi_pos.css` and helpers in
+All Sanvidhi POS pages (POS Home, POS Counter, Transactions, Product Browser,
+Customers, Returns, Invoice Recovery, POS Counter Management) share one set of
+styles in `public/css/sanvidhi_pos.css` and helpers in
 `public/js/sanvidhi_pos/common.js` (`page_head`, `section`, `kpi_card`,
-`tile`, `link_group`, `empty_state`, `can`, `desk_url`). Tokens: spacing
+`tile`, `link_group`, `panel`, `table`, `empty_state`, `can`, `desk_url`).
+Pages keep Frappe's own page header (title, actions, "Go to" menu); their
+bodies use:
+
+- `.spos-stack`: the page body, with 16 px between blocks.
+- `.spos-split` (main + side, 2:1) and `.spos-split.is-master` (list + detail,
+  1:2), which stack below 992 px.
+- `S.panel(...)`: a card with a title row, an optional count badge and tools.
+- `S.table(...)`: every data table. Each cell carries its column label. A table
+  never scrolls sideways: when it does not fit its own box (a side panel, a
+  tablet, a phone) `common.js` switches it to stacked rows of "label  value"
+  lines. This follows the space the table actually has, not the window width.
+- `.spos-toolbar`: filters; full-width controls on phones.
+
+On tablets and phones the POS Counter page shows a "Cart · n" button in the
+header that jumps to the cart below the products. Tokens: spacing
 4/8/12/16/24 px, radius 10 px (cards) and 6 px (controls), page title
 20 px/600, section titles 12 px uppercase, table rows 40 px. Layout breakpoints:
 1200 px (KPI grid 4 → 2 columns), 992 px (side-by-side sections stack),

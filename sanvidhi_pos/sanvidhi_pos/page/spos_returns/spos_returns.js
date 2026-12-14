@@ -23,20 +23,21 @@ class SposReturns {
 		this.page = page;
 		this.S = window.spos;
 		this.S.nav_buttons(page, "spos-returns");
-		this.$body = $(`<div>
-			<div class="spos-toolbar"><input type="search" class="form-control spos-q" style="max-width:360px" placeholder="${__("Find a sale: transaction, customer or invoice")}"></div>
-			<div class="spos-card spos-sales"></div>
-			<div class="spos-card spos-lines" style="margin-top:12px;display:none"></div>
+		this.$body = $(`<div class="spos-stack">
+			<div class="spos-toolbar"><input type="search" class="form-control spos-q" placeholder="${__("Find a sale: transaction, customer or invoice")}" aria-label="${__("Find a sale")}"></div>
+			<div class="spos-sales"></div>
+			<section class="spos-card spos-panel spos-lines" hidden></section>
 		</div>`).appendTo(page.main);
 		this.$body.find(".spos-q").on("input", frappe.utils.debounce(() => this.search(), 300));
 		this.$body.on("click", "tr[data-sale]", (e) => frappe.set_route("spos-returns", $(e.currentTarget).attr("data-sale")));
+		this.$body.on("keydown", "tr[data-sale]", (e) => e.key === "Enter" && frappe.set_route("spos-returns", $(e.currentTarget).attr("data-sale")));
 	}
 
 	route() {
 		const sale = frappe.get_route()[1];
 		if (sale) this.open(decodeURIComponent(sale));
 		else {
-			this.$body.find(".spos-lines").hide();
+			this.$body.find(".spos-lines").prop("hidden", true);
 			this.search();
 		}
 	}
@@ -44,41 +45,55 @@ class SposReturns {
 	async search() {
 		const S = this.S;
 		const rows = await S.get("returns.find_sales", { query: this.$body.find(".spos-q").val() });
-		this.$body.find(".spos-sales").html(
-			rows.length
-				? `<table class="spos-table"><thead><tr><th>${__("Sale")}</th><th>${__("Date")}</th><th>${__("Customer")}</th><th>${__("Invoices")}</th><th class="text-right">${__("Total")}</th><th>${__("Returns")}</th></tr></thead><tbody>
-					${rows.map((r) => `<tr class="spos-click" data-sale="${S.esc(r.name)}"><td><b>${S.esc(r.name)}</b></td><td>${S.datetime(r.posting_datetime)}</td>
-						<td>${S.esc(r.customer_name || __("Walk-in"))}</td><td>${S.esc(r.invoice_references || "")}</td>
-						<td class="text-right">${S.money(r.invoice_total, r.currency)}</td><td class="spos-muted">${S.esc(__(r.return_status || ""))}</td></tr>`).join("")}</tbody></table>`
-				: S.empty_state(__("No completed sale found."))
-		);
+		this.$body.find(".spos-sales").html(S.panel({
+			title: __("Completed sales"), count: rows.length,
+			body: rows.length
+				? S.table({
+					cols: [{ label: __("Sale") }, { label: __("Date") }, { label: __("Customer") }, { label: __("Invoices") }, { label: __("Total"), cls: "text-right" }, { label: __("Returns") }],
+					min: 740,
+					row_attr: (i) => `class="spos-click" tabindex="0" data-sale="${S.esc(rows[i].name)}"`,
+					rows: rows.map((r) => [
+						`<b>${S.esc(r.name)}</b>`,
+						S.datetime(r.posting_datetime),
+						S.esc(r.customer_name || __("Walk-in")),
+						`<span class="spos-refs">${S.esc(r.invoice_references || "—")}</span>`,
+						S.money(r.invoice_total, r.currency),
+						`<span class="spos-muted">${S.esc(__(r.return_status || "—"))}</span>`,
+					]),
+				})
+				: S.empty_state(__("No completed sale found."), "change"),
+		}));
 	}
 
 	async open(sale) {
 		const S = this.S;
 		this.sale = sale;
 		const lines = await S.get("returns.get_returnable", { transaction: sale });
-		const $c = this.$body.find(".spos-lines").show();
+		const $c = this.$body.find(".spos-lines").prop("hidden", false);
 		const by_site = {};
 		lines.forEach((l) => (by_site[l.site_connection] = by_site[l.site_connection] || []).push(l));
 		$c.html(`
-			<h5>${__("Return from {0}", [S.esc(sale)])} <a class="small" href="/desk/spos-transactions/${encodeURIComponent(sale)}">${__("open sale")}</a></h5>
+			<header><h5>${__("Return from {0}", [S.esc(sale)])}</h5><div class="spos-panel-tools"><a href="/desk/spos-transactions/${encodeURIComponent(sale)}">${__("Open sale")}</a></div></header>
 			<div class="spos-note">${__("Each line goes back only to the business that sold it, as a credit note against that business's original invoice.")}</div>
 			${Object.entries(by_site).map(([site, rows]) => `
 				<div class="spos-preview-site">
 					<div class="spos-preview-head"><div>${S.site_badge(site, site)} ${__("Original invoice")}: <b>${S.esc(rows[0].remote_invoice || "—")}</b></div></div>
-					<table class="spos-table"><thead><tr><th>${__("Item")}</th><th class="text-right">${__("Sold")}</th><th class="text-right">${__("Already returned")}</th>
-						<th class="text-right">${__("Rate")}</th><th class="text-right" style="width:140px">${__("Return qty")}</th></tr></thead><tbody>
-					${rows.map((l) => `<tr><td>${S.esc(l.item_name)}<div class="spos-muted">${S.esc(l.item_code)}</div>
-							${l.invoiced ? "" : `<div class="spos-error-text">${__("Never invoiced on this business: cannot be returned.")}</div>`}</td>
-						<td class="text-right">${S.esc(l.qty)} ${S.esc(l.uom)}</td><td class="text-right">${S.esc(l.returned_qty || 0)}</td>
-						<td class="text-right">${S.money(l.rate)}</td>
-						<td class="text-right"><input type="number" class="form-control input-sm spos-rqty" min="0" max="${l.returnable_qty}" step="any" value="0"
-							data-line="${S.esc(l.original_item)}" ${l.returnable_qty > 0 ? "" : "disabled"}>
-							<div class="spos-muted">${__("max {0}", [l.returnable_qty])}</div></td></tr>`).join("")}
-					</tbody></table>
+					${S.table({
+						cols: [{ label: __("Item") }, { label: __("Sold"), cls: "text-right" }, { label: __("Already returned"), cls: "text-right" },
+							{ label: __("Rate"), cls: "text-right" }, { label: __("Return qty"), cls: "text-right spos-qty-input-cell", width: "150px" }],
+						min: 740,
+						rows: rows.map((l) => [
+							`${S.esc(l.item_name)}<div class="spos-muted">${S.esc(l.item_code)}</div>${l.invoiced ? "" : `<div class="spos-error-text">${__("Never invoiced on this business: cannot be returned.")}</div>`}`,
+							`${S.esc(l.qty)} ${S.esc(l.uom)}`,
+							S.esc(l.returned_qty || 0),
+							S.money(l.rate),
+							`<input type="number" class="form-control input-sm spos-rqty" min="0" max="${S.esc(l.returnable_qty)}" step="any" value="0" aria-label="${__("Return quantity for {0}", [S.esc(l.item_name)])}"
+								data-line="${S.esc(l.original_item)}" ${l.returnable_qty > 0 ? "" : "disabled"}><div class="spos-muted">${__("max {0}", [S.esc(l.returnable_qty)])}</div>`,
+						]),
+					})}
 				</div>`).join("")}
-			<div class="text-right"><button class="btn btn-primary spos-create">${__("Create return and review")}</button></div>`);
+			<div class="spos-panel-foot"><button class="btn btn-primary spos-create">${__("Create return and review")}</button></div>`);
+		$c[0].scrollIntoView({ block: "start" });
 		$c.find(".spos-create").on("click", () => this.create());
 	}
 

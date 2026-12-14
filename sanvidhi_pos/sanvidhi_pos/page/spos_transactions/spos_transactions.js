@@ -42,18 +42,20 @@ class SposTransactions {
 
 	make_filters() {
 		const S = this.S;
-		this.$list.html(`
+		this.$list.addClass("spos-stack").html(`
 			<div class="spos-toolbar">
-				<input type="search" class="form-control spos-q" placeholder="${__("Transaction, customer, invoice or business")}">
-				<select class="form-control spos-status"><option value="">${__("All statuses")}</option>
+				<input type="search" class="form-control spos-q" placeholder="${__("Transaction, customer, invoice or business")}" aria-label="${__("Search transactions")}">
+				<select class="form-control spos-status" aria-label="${__("Status")}"><option value="">${__("All statuses")}</option>
 					${["Draft", "Pending", "Processing", "Completed", "Partially Completed", "Failed", "Cancelled", "Return Pending"].map((s) => `<option value="${s}">${__(s)}</option>`).join("")}</select>
-				<select class="form-control spos-kind"><option value="">${__("Sales and returns")}</option><option value="0">${__("Sales")}</option><option value="1">${__("Returns")}</option></select>
-				<input type="date" class="form-control spos-from" title="${__("From")}"><input type="date" class="form-control spos-to" title="${__("To")}">
+				<select class="form-control spos-kind" aria-label="${__("Sales or returns")}"><option value="">${__("Sales and returns")}</option><option value="0">${__("Sales")}</option><option value="1">${__("Returns")}</option></select>
+				<input type="date" class="form-control spos-from" title="${__("From")}" aria-label="${__("From")}"><input type="date" class="form-control spos-to" title="${__("To")}" aria-label="${__("To")}">
 			</div>
-			<div class="spos-card"><div class="spos-rows"></div><div class="spos-more"></div></div>`);
+			<section class="spos-card spos-panel"><header><h5>${__("Transactions")} <span class="spos-count is-info spos-shown"></span></h5></header>
+				<div class="spos-rows"></div><div class="spos-more"></div></section>`);
 		const reload = frappe.utils.debounce(() => this.load(true), 300);
 		this.$list.find("input, select").on("input change", reload);
 		this.$list.on("click", "tr[data-name]", (e) => frappe.set_route("spos-transactions", $(e.currentTarget).attr("data-name")));
+		this.$list.on("keydown", "tr[data-name]", (e) => e.key === "Enter" && frappe.set_route("spos-transactions", $(e.currentTarget).attr("data-name")));
 		this.$list.find(".spos-more").on("click", "button", () => this.load(false));
 		this.rows = [];
 		this.S_ready = true;
@@ -90,23 +92,25 @@ class SposTransactions {
 		});
 		this.rows = this.rows.concat(r.rows);
 		this.start += r.rows.length;
+		$(".spos-shown").text(this.rows.length);
 		$(".spos-rows").html(
 			this.rows.length
-				? `<table class="spos-table"><thead><tr><th>${__("Transaction")}</th><th>${__("Date")}</th><th>${__("Customer")}</th><th>${__("Cashier")}</th>
-					<th>${__("Businesses / Invoices")}</th><th class="text-right">${__("Total")}</th><th>${__("Status")}</th><th>${__("Payment")}</th></tr></thead><tbody>
-					${this.rows.map((t) => `<tr class="spos-click" data-name="${S.esc(t.name)}">
-						<td><b>${S.esc(t.name)}</b>${t.is_return ? `<div class="spos-muted">${__("Return of {0}", [S.esc(t.return_against)])}</div>` : ""}
-							${t.return_status ? `<div class="spos-muted">${S.esc(__(t.return_status))}</div>` : ""}</td>
-						<td>${S.datetime(t.posting_datetime)}</td>
-						<td>${S.esc(t.customer_name || __("Walk-in"))}</td>
-						<td>${S.esc(frappe.user.full_name(t.cashier))}</td>
-						<td>${S.esc(t.invoice_references || t.sites_involved || "")}</td>
-						<td class="text-right">${t.invoice_total != null && t.invoice_references ? S.money(t.invoice_total, t.currency) : `<span class="spos-muted">${__("est.")} ${S.money(t.estimated_total)}</span>`}</td>
-						<td>${S.indicator(t.status)}</td>
-						<td class="spos-muted">${S.esc(__(t.payment_status || ""))}</td></tr>`).join("")}</tbody></table>`
-				: S.empty_state(__("No transactions match these filters."))
+				? S.table({
+					cols: [{ label: __("Transaction") }, { label: __("Date / Cashier") }, { label: __("Customer") },
+						{ label: __("Businesses / Invoices") }, { label: __("Total"), cls: "text-right" }, { label: __("Status / Payment") }],
+					row_attr: (i) => `class="spos-click" tabindex="0" data-name="${S.esc(this.rows[i].name)}"`,
+					rows: this.rows.map((t) => [
+						`<b>${S.esc(t.name)}</b>${t.is_return ? `<div class="spos-muted">${__("Return of {0}", [S.esc(t.return_against)])}</div>` : ""}${t.return_status ? `<div class="spos-muted">${S.esc(__(t.return_status))}</div>` : ""}`,
+						`${S.datetime(t.posting_datetime)}<div class="spos-muted">${S.esc(frappe.user.full_name(t.cashier))}</div>`,
+						S.esc(t.customer_name || __("Walk-in")),
+						`<span class="spos-refs">${S.esc(t.invoice_references || t.sites_involved || "—")}</span>`,
+						t.invoice_total != null && t.invoice_references ? S.money(t.invoice_total, t.currency) : `<span class="spos-muted">${__("est.")} ${S.money(t.estimated_total)}</span>`,
+						`${S.indicator(t.status)}<div class="spos-muted">${S.esc(__(t.payment_status || "—"))}</div>`,
+					]),
+				})
+				: S.empty_state(__("No transactions match these filters."), "list-alt")
 		);
-		$(".spos-more").html(r.has_more ? `<div class="spos-more"><button class="btn btn-default btn-sm">${__("Load more")}</button></div>` : "");
+		$(".spos-more").html(r.has_more ? `<button class="btn btn-default btn-sm">${__("Load more")}</button>` : "");
 	}
 
 	async show(name) {
@@ -152,61 +156,83 @@ class SposTransactions {
 		const batches = data.status.batches || [];
 		const items_by_site = {};
 		data.items.forEach((i) => (items_by_site[i.site_connection] = items_by_site[i.site_connection] || []).push(i));
+		const item_cols = [{ label: __("Item") }, { label: __("Qty"), cls: "text-right" }, { label: __("Rate"), cls: "text-right" },
+			{ label: __("Amount"), cls: "text-right" }, { label: __("Returned"), cls: "text-right" }];
 		const sites_html = batches.map((b) => `
 			<div class="spos-preview-site ${b.status === "Failed" ? "has-error" : ""}">
 				<div class="spos-preview-head"><div>${S.site_badge(b.site_name, b.site_connection)}
 					<b>${S.esc(b.remote_invoice || __("No invoice yet"))}</b> <span class="spos-muted">${__("attempts: {0}", [b.attempts || 0])}</span></div>${S.indicator(b.status)}</div>
 				${b.last_error ? `<div class="spos-error-text">${S.esc(b.error_type ? b.error_type + ": " : "")}${S.esc(b.last_error)}</div>` : ""}
-				<table class="spos-table"><thead><tr><th>${__("Item")}</th><th class="text-right">${__("Qty")}</th><th class="text-right">${__("Rate")}</th>
-					<th class="text-right">${__("Amount")}</th><th class="text-right">${__("Returned")}</th></tr></thead><tbody>
-					${(items_by_site[b.site_connection] || []).map((i) => `<tr><td>${S.esc(i.item_name)}<div class="spos-muted">${S.esc(i.item_code)}</div></td>
-						<td class="text-right">${S.esc(i.qty)} ${S.esc(i.uom)}</td><td class="text-right">${S.money(i.remote_rate, b.currency)}</td>
-						<td class="text-right">${S.money(i.remote_amount, b.currency)}</td><td class="text-right">${i.returned_qty ? S.esc(i.returned_qty) : ""}</td></tr>`).join("")}
-				</tbody></table>
+				${S.table({
+					cols: item_cols, min: 560,
+					rows: (items_by_site[b.site_connection] || []).map((i) => [
+						`${S.esc(i.item_name)}<div class="spos-muted">${S.esc(i.item_code)}</div>`,
+						`${S.esc(i.qty)} ${S.esc(i.uom)}`,
+						S.money(i.remote_rate, b.currency),
+						S.money(i.remote_amount, b.currency),
+						i.returned_qty ? S.esc(i.returned_qty) : "",
+					]),
+				})}
 				<div class="spos-preview-totals"><b>${__("Invoice total")}: ${S.money(b.rounded_total || b.grand_total, b.currency)}</b></div>
 			</div>`).join("") || `<div class="spos-note">${__("No business has prepared an invoice for this transaction yet.")}</div>`;
 		const unbatched = data.items.filter((i) => !batches.some((b) => b.site_connection === i.site_connection));
 		const cart_html = unbatched.length
-			? `<div class="spos-card" style="margin-top:12px"><h5>${__("Cart lines")}</h5><table class="spos-table">${unbatched.map((i) => `<tr><td>${S.esc(i.item_name)}</td><td>${S.esc(i.site_connection)}</td><td class="text-right">${S.esc(i.qty)} ${S.esc(i.uom)}</td><td class="text-right">${S.money(i.estimated_rate)}</td></tr>`).join("")}</table></div>`
+			? S.panel({ title: __("Cart lines"), body: S.table({
+				cols: [{ label: __("Item") }, { label: __("Business") }, { label: __("Qty"), cls: "text-right" }, { label: __("Estimated rate"), cls: "text-right" }],
+				min: 560,
+				rows: unbatched.map((i) => [S.esc(i.item_name), S.site_badge(i.site_connection, i.site_connection), `${S.esc(i.qty)} ${S.esc(i.uom)}`, S.money(i.estimated_rate)]),
+			}) })
 			: "";
 		const payments = data.payments.length
-			? `<table class="spos-table">${data.payments.map((p) => `<tr><td>${S.esc(p.mode_of_payment)}<div class="spos-muted">${p.is_cash ? __("Drawer cash") : __("Not drawer cash")}${p.counter_session ? " · " + S.esc(p.counter_session) : ""}</div></td>
-				<td>${p.intended_site ? S.site_badge(p.intended_site, p.intended_site) : `<span class="spos-muted">${__("Not allocated")}</span>`}</td>
-				<td>${S.text(p.reference_no)}</td><td class="text-right">${S.money(t.is_return ? -p.amount : p.amount, t.currency)}</td><td class="spos-muted">${S.esc(__(p.status))}</td></tr>`).join("")}</table>`
+			? S.table({
+				cols: [{ label: __("Mode") }, { label: __("Business") }, { label: __("Reference") }, { label: __("Amount"), cls: "text-right" }, { label: __("Status") }],
+				rows: data.payments.map((p) => [
+					`${S.esc(p.mode_of_payment)}<div class="spos-muted">${p.is_cash ? __("Drawer cash") : __("Not drawer cash")}${p.counter_session ? " · " + S.esc(p.counter_session) : ""}</div>`,
+					p.intended_site ? S.site_badge(p.intended_site, p.intended_site) : `<span class="spos-muted">${__("Not allocated")}</span>`,
+					S.text(p.reference_no),
+					S.money(t.is_return ? -p.amount : p.amount, t.currency),
+					`<span class="spos-muted">${S.esc(__(p.status))}</span>`,
+				]),
+			})
 			: `<div class="spos-muted">${__("No payment recorded.")}</div>`;
 		const returns = data.returns.length
-			? data.returns.map((r) => `<div><a href="/desk/spos-transactions/${encodeURIComponent(r.name)}">${S.esc(r.name)}</a> ${S.indicator(r.status)} <span class="spos-muted">${S.esc(r.invoice_references || "")}</span></div>`).join("")
+			? `<div class="spos-kv-list">${data.returns.map((r) => `<div><a href="/desk/spos-transactions/${encodeURIComponent(r.name)}">${S.esc(r.name)}</a>
+				<span>${S.indicator(r.status)} <span class="spos-muted">${S.esc(r.invoice_references || "")}</span></span></div>`).join("")}</div>`
 			: `<div class="spos-muted">${__("No returns.")}</div>`;
 		const log = (data.log || []).length
-			? `<div class="spos-card" style="margin-top:12px"><h5>${__("Audit history")}</h5><table class="spos-table"><thead><tr><th>${__("When")}</th><th>${__("Operation")}</th><th>${__("Business")}</th><th>${__("Result")}</th><th>${__("Details")}</th></tr></thead><tbody>
-				${data.log.map((l) => `<tr><td class="spos-muted">${S.datetime(l.creation)}</td><td>${S.esc(l.operation)}</td><td>${S.esc(l.site_connection || "")}</td>
-					<td>${S.esc(l.status)}${l.http_status ? ` <span class="spos-muted">HTTP ${S.esc(l.http_status)}</span>` : ""}</td><td class="spos-muted">${S.esc(l.message || "")}</td></tr>`).join("")}</tbody></table></div>`
+			? S.panel({ title: __("Audit history"), count: data.log.length, body: S.table({
+				cols: [{ label: __("When") }, { label: __("Operation") }, { label: __("Business") }, { label: __("Result") }, { label: __("Details") }],
+				min: 740,
+				rows: data.log.map((l) => [
+					`<span class="spos-muted">${S.datetime(l.creation)}</span>`,
+					S.esc(l.operation),
+					S.esc(l.site_connection || "—"),
+					`${S.esc(l.status)}${l.http_status ? ` <span class="spos-muted">HTTP ${S.esc(l.http_status)}</span>` : ""}`,
+					`<span class="spos-muted">${S.esc(l.message || "")}</span>`,
+				]),
+			}) })
 			: "";
-		this.$detail.html(`
-			<div class="spos-grid" style="grid-template-columns: minmax(0,2fr) minmax(260px,1fr)">
-				<div>${sites_html}${cart_html}</div>
+		const details = `<div class="spos-kv-list">
+				${t.is_return ? `<div><span>${__("Return of")}</span><a href="/desk/spos-transactions/${encodeURIComponent(t.return_against)}">${S.esc(t.return_against)}</a></div>` : ""}
+				<div><span>${__("Date")}</span><span>${S.datetime(t.posting_datetime)}</span></div>
+				<div><span>${__("Customer")}</span><span>${S.esc(t.customer_name || __("Walk-in"))}</span></div>
+				<div><span>${__("Cashier")}</span><span>${S.esc(frappe.user.full_name(t.cashier))}</span></div>
+				<div><span>${__("POS Profile")}</span><span>${S.esc(t.pos_profile)}</span></div>
+				<div><span>${__("Invoice total")}</span><b>${t.invoice_references ? S.money(t.invoice_total, t.currency) : "—"}</b></div>
+				<div><span>${__("Payment")}</span><span>${S.esc(__(t.payment_status || "—"))}</span></div>
+				${t.return_status ? `<div><span>${__("Returns")}</span><span>${S.esc(__(t.return_status))}</span></div>` : ""}
+			</div>
+			${t.last_error ? `<div class="spos-error-text" style="margin-top:8px">${S.esc(t.last_error)}</div>` : ""}`;
+		this.$detail.html(`<div class="spos-stack">
+			<div class="spos-split">
+				<div>${S.panel({ title: __("Invoices by business"), count: batches.length, body: sites_html })}${cart_html}</div>
 				<div>
-					<div class="spos-card">
-						<h5>${__("Details")}</h5>
-						<div class="spos-r-meta">
-							${t.is_return ? `<div><span>${__("Return of")}</span><a href="/desk/spos-transactions/${encodeURIComponent(t.return_against)}">${S.esc(t.return_against)}</a></div>` : ""}
-							<div><span>${__("Date")}</span><span>${S.datetime(t.posting_datetime)}</span></div>
-							<div><span>${__("Customer")}</span><span>${S.esc(t.customer_name || __("Walk-in"))}</span></div>
-							<div><span>${__("Cashier")}</span><span>${S.esc(frappe.user.full_name(t.cashier))}</span></div>
-							<div><span>${__("POS Profile")}</span><span>${S.esc(t.pos_profile)}</span></div>
-							<div><span>${__("Invoice total")}</span><b>${t.invoice_references ? S.money(t.invoice_total, t.currency) : "—"}</b></div>
-							<div><span>${__("Payment")}</span><span>${S.esc(__(t.payment_status || ""))}</span></div>
-							${t.return_status ? `<div><span>${__("Returns")}</span><span>${S.esc(__(t.return_status))}</span></div>` : ""}
-						</div>
-						${t.last_error ? `<div class="spos-error-text" style="margin-top:8px">${S.esc(t.last_error)}</div>` : ""}
-					</div>
-					<div class="spos-card" style="margin-top:12px"><h5>${__("Payments")}</h5>${payments}
-						<div class="spos-note">${__("Recorded only. Settlement between businesses is not performed.")}</div></div>
-					${t.is_return ? "" : `<div class="spos-card" style="margin-top:12px"><h5>${__("Returns")}</h5>${returns}
-						${data.can_return ? `<button class="btn btn-default btn-sm spos-new-return" style="margin-top:8px">${__("Return items")}</button>` : ""}</div>`}
+					${S.panel({ title: __("Details"), body: details })}
+					${S.panel({ title: __("Payments"), body: `${payments}<div class="spos-note">${__("Recorded only. Settlement between businesses is not performed.")}</div>` })}
+					${t.is_return ? "" : S.panel({ title: __("Returns"), body: `${returns}${data.can_return ? `<div class="spos-panel-foot"><button class="btn btn-default btn-sm spos-new-return">${__("Return items")}</button></div>` : ""}` })}
 				</div>
 			</div>
-			${log}`);
+			${log}</div>`);
 		this.$detail.find(".spos-new-return").on("click", () => frappe.set_route("spos-returns", name));
 	}
 }
