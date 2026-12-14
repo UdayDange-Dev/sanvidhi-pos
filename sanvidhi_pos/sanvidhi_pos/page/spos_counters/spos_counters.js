@@ -62,13 +62,13 @@ class SposCounters {
 		const d = this.data;
 		const n = (v) => S.esc(format_number(v || 0, null, 0));
 		this.$body.find(".spos-counter-kpis").html([
-			S.kpi_card({ label: __("Open Counters"), value_html: n(d.active.length), icon: "sell", sub: d.scope === "mine" ? __("Yours") : __("All POS counters") }),
-			S.kpi_card({ label: __("Expected Cash in Drawers"), value_html: this.sum_html(d.active, "expected_cash"), icon: "money-coins-1", sub: __("Open counters, live") }),
-			S.kpi_card({ label: __("Cash Sales (Open)"), value_html: this.sum_html(d.active, "cash_sales"), icon: "income", sub: __("Counted drawer cash") }),
-			S.kpi_card({ label: __("Cash Out (Open)"), value_html: this.sum_html(d.active, "cash_out"), icon: "money-coins-1", sub: __("Including petty cash") }),
-			S.kpi_card({ label: __("Pending Review"), value_html: n(d.pending_review), icon: "today", sub: __("Closed sessions"),
+			S.kpi_card({ label: __("Open Counters"), value_html: n(d.active.length), icon: "store", sub: d.scope === "mine" ? __("Yours") : __("All POS counters") }),
+			S.kpi_card({ label: __("Expected Cash in Drawers"), value_html: this.sum_html(d.active, "expected_cash"), icon: "wallet", sub: __("Open counters, live") }),
+			S.kpi_card({ label: __("Cash Sales (Open)"), value_html: this.sum_html(d.active, "cash_sales"), icon: "receipt-indian-rupee", sub: __("Counted drawer cash") }),
+			S.kpi_card({ label: __("Cash Out (Open)"), value_html: this.sum_html(d.active, "cash_out"), icon: "arrows-up-from-line", sub: __("Including petty cash") }),
+			S.kpi_card({ label: __("Pending Review"), value_html: n(d.pending_review), icon: "calendar-clock", sub: __("Closed sessions"),
 				state: d.pending_review ? "warn" : "", state_label: d.pending_review ? __("Review needed") : "" }),
-			S.kpi_card({ label: __("Discrepancies"), value_html: n(d.discrepancies), icon: "solid-warning",
+			S.kpi_card({ label: __("Discrepancies"), value_html: n(d.discrepancies), icon: "triangle-alert",
 				sub: __("Beyond tolerance {0}, not yet reviewed", [format_currency(d.tolerance, frappe.boot.sysdefaults.currency)]),
 				state: d.discrepancies ? "alert" : "", state_label: d.discrepancies ? __("Check variance") : "" }),
 		].join(""));

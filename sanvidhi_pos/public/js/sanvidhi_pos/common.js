@@ -112,14 +112,15 @@
 		return `/desk/${path}${qs}`;
 	}
 
-	// Page header: brand or title on the left; context line and actions on the right.
-	function page_head({ title, subtitle, logo = false, context = "", actions = "" }) {
+	// Context strip under Frappe's page head: brand line on the left, context (already-escaped HTML) on the right.
+	// The page title and the page's buttons stay in Frappe's own page head, as on every other Desk page.
+	function page_head({ title, subtitle, logo = false, context = "" }) {
 		return `<div class="spos-page-head">
 			<div class="spos-page-brand">
 				${logo ? `<img src="/assets/sanvidhi_pos/images/sanvidhi-pos-logo.svg" alt="">` : ""}
 				<div><h2>${esc(title)}</h2>${subtitle ? `<p>${esc(subtitle)}</p>` : ""}</div>
 			</div>
-			<div class="spos-page-actions">${context ? `<div class="spos-page-context">${context}</div>` : ""}${actions}</div>
+			${context ? `<div class="spos-page-context">${context}</div>` : ""}
 		</div>`;
 	}
 
@@ -129,16 +130,19 @@
 	}
 
 	// KPI card. value_html is already escaped/formatted. state: "alert" | "warn" | "ok" | "".
-	// The state is also written as a word (state_label), so it is never shown by colour alone.
+	// Rows: [icon] label / value + status pill / context line. The state is also written as a word in the
+	// pill (state_label), so it is never shown by colour alone.
 	function kpi_card({ label, value_html, sub = "", icon = "", state = "", state_label = "", route = null, query = null }) {
 		const tag = route ? "a" : "div";
 		const href = route ? ` href="${esc(desk_url(route, query))}"` : "";
-		const state_html = state_label ? `<span class="spos-kpi-state">${state === "alert" || state === "warn" ? frappe.utils.icon("solid-warning", "xs") : ""}${esc(state_label)}</span>` : "";
+		const attention = state === "alert" || state === "warn";
+		const pill = state_label
+			? `<span class="spos-kpi-state is-${esc(state || "neutral")}">${attention ? frappe.utils.icon("triangle-alert", "xs") : ""}${esc(state_label)}</span>` : "";
 		return `<${tag} class="spos-card spos-kpi ${state ? "is-" + state : ""}"${href} data-kpi="${esc(label)}">
-			<div class="spos-kpi-top"><span class="spos-kpi-label" title="${esc(label)}">${esc(label)}</span>
-				${icon ? `<span class="spos-kpi-icon">${frappe.utils.icon(icon, "sm")}</span>` : ""}</div>
-			<div class="spos-kpi-value" title="${esc(strip_html(value_html))}">${value_html}</div>
-			<div class="spos-kpi-sub">${state_html}${sub ? `<span>${esc(sub)}</span>` : ""}</div>
+			<div class="spos-kpi-top">${icon ? `<span class="spos-kpi-icon">${frappe.utils.icon(icon, "sm")}</span>` : ""}
+				<span class="spos-kpi-label" title="${esc(label)}">${esc(label)}</span></div>
+			<div class="spos-kpi-main"><div class="spos-kpi-value" title="${esc(strip_html(value_html))}">${value_html}</div>${pill}</div>
+			<div class="spos-kpi-sub" title="${esc(sub)}">${esc(sub)}</div>
 		</${tag}>`;
 	}
 
@@ -185,16 +189,21 @@
 		wrap.classList.remove("is-stacked");
 		if (t.scrollWidth > wrap.clientWidth + 1) wrap.classList.add("is-stacked");
 	}
-	// Quick Access tiles and workspace groups: as many columns as fit (minimum 150 / 240px), spread over
-	// balanced rows, so 9 tiles show as one full row when there is room and as 5 + 4 rather than 7 + 2 when
-	// there is not, and the cards always fill the width.
+	// Quick Access tiles and workspace groups fill the width with no empty slot in the last row:
+	// all cards in one row when they fit (minimum 104 / 240px each); otherwise the widest column count that
+	// divides them evenly (9 tiles -> 3 x 3, 8 -> 4 x 2); failing that, rows as even as possible (7 -> 4 + 3).
 	function fit_tiles(grid) {
 		const n = grid.children.length;
 		if (!n) return;
 		const gap = parseFloat(getComputedStyle(grid).columnGap) || 12;
-		const min = grid.classList.contains("spos-groups") ? 240 : 150;
+		const min = grid.classList.contains("spos-groups") ? 240 : 104;
 		const max_cols = Math.max(1, Math.floor((grid.clientWidth + gap) / (min + gap)));
-		const cols = Math.ceil(n / Math.ceil(n / max_cols));
+		let cols = Math.min(n, max_cols);
+		if (cols < n) {
+			let even = 0;
+			for (let c = cols; c >= 2 && !even; c--) if (n % c === 0) even = c;
+			cols = even || Math.ceil(n / Math.ceil(n / max_cols));
+		}
 		grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
 	}
 	if (!window.spos_table_fitter && window.ResizeObserver && window.MutationObserver) {

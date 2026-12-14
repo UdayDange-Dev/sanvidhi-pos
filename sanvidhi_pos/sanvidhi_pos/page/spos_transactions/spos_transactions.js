@@ -48,7 +48,8 @@ class SposTransactions {
 				<select class="form-control spos-status" aria-label="${__("Status")}"><option value="">${__("All statuses")}</option>
 					${["Draft", "Pending", "Processing", "Completed", "Partially Completed", "Failed", "Cancelled", "Return Pending"].map((s) => `<option value="${s}">${__(s)}</option>`).join("")}</select>
 				<select class="form-control spos-kind" aria-label="${__("Sales or returns")}"><option value="">${__("Sales and returns")}</option><option value="0">${__("Sales")}</option><option value="1">${__("Returns")}</option></select>
-				<input type="date" class="form-control spos-from" title="${__("From")}" aria-label="${__("From")}"><input type="date" class="form-control spos-to" title="${__("To")}" aria-label="${__("To")}">
+				<label class="spos-field"><span>${__("From")}</span><input type="date" class="form-control spos-from" aria-label="${__("From date")}"></label>
+				<label class="spos-field"><span>${__("To")}</span><input type="date" class="form-control spos-to" aria-label="${__("To date")}"></label>
 			</div>
 			<section class="spos-card spos-panel"><header><h5>${__("Transactions")} <span class="spos-count is-info spos-shown"></span></h5></header>
 				<div class="spos-rows"></div><div class="spos-more"></div></section>`);
@@ -125,7 +126,7 @@ class SposTransactions {
 		try {
 			data = await S.get("transactions.get_transaction", { transaction: name });
 		} catch (e) {
-			this.$detail.html(S.empty_state(__("Transaction {0} could not be opened.", [S.esc(name)]), "alert-triangle"));
+			this.$detail.html(S.empty_state(__("Transaction {0} could not be opened.", [S.esc(name)]), "triangle-alert"));
 			return;
 		}
 		const t = data.doc;

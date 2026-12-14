@@ -31,9 +31,12 @@ class SposHome {
 		this.page = page;
 		this.S = window.spos;
 		this.S.nav_buttons(page, "sanvidhi-pos-home");
+		// actions sit in Frappe's page head, where every other Sanvidhi POS page has its buttons
+		this.$refresh = page.set_secondary_action(__("Refresh"), () => this.load(), "refresh-cw");
+		this.$refresh.addClass("spos-refresh");
+		if (this.S.can("sell")) page.set_primary_action(__("Open POS Counter"), () => frappe.set_route("spos-terminal"), "store");
 		this.$body = $(`<div class="spos-dashboard"><div class="spos-head-slot"></div><div class="spos-dash">
 			<div class="spos-loading spos-muted">${__("Loading…")}</div></div></div>`).appendTo(page.main);
-		this.$body.on("click", ".spos-refresh", () => this.load());
 		this.$body.on("click", "[data-txn]", (e) => frappe.set_route("spos-transactions", $(e.currentTarget).attr("data-txn")));
 		this.$body.on("keydown", "[data-txn]", (e) => e.key === "Enter" && $(e.currentTarget).trigger("click"));
 		this.render_head(null);
@@ -45,13 +48,12 @@ class SposHome {
 		const today = frappe.datetime.str_to_user(frappe.datetime.get_today());
 		const weekday = moment(frappe.datetime.get_today()).format("dddd");
 		const scope = d ? (d.scope === "mine" ? __("Your activity") : __("All counters")) : "";
-		const context = `<span>${S.esc(weekday)}, <b>${S.esc(today)}</b></span>
-			<span>${S.esc(frappe.session.user_fullname || frappe.session.user)}${scope ? " · " + S.esc(scope) : ""}</span>
-			${d ? `<span class="spos-dash-updated">${__("Updated {0}", [S.when(d.generated_at)])}</span>` : ""}`;
-		const actions = `<button class="btn btn-default btn-sm spos-refresh" ${this.loading ? "disabled" : ""}>${frappe.utils.icon("refresh", "sm")} ${__("Refresh")}</button>
-			${S.can("sell") ? `<a class="btn btn-primary btn-sm" href="${S.desk_url("spos-terminal")}">${frappe.utils.icon("retail", "sm")} ${__("Open POS Counter")}</a>` : ""}`;
+		const I = (name) => frappe.utils.icon(name, "sm");
+		const context = `<span>${I("calendar-days")}${S.esc(weekday)}, <b>${S.esc(today)}</b></span>
+			<span>${I("user-round")}${S.esc(frappe.session.user_fullname || frappe.session.user)}${scope ? " · " + S.esc(scope) : ""}</span>
+			${d ? `<span class="spos-dash-updated">${I("history")}${__("Updated {0}", [S.when(d.generated_at)])}</span>` : ""}`;
 		this.$body.find(".spos-head-slot").html(S.page_head({
-			title: __("Sanvidhi POS"), subtitle: __("Dashboard · One Checkout. Multiple Businesses. One Experience."), logo: true, context, actions,
+			title: __("Sanvidhi POS"), subtitle: __("One Checkout. Multiple Businesses. One Experience."), logo: true, context,
 		}));
 	}
 
@@ -60,7 +62,7 @@ class SposHome {
 		const S = this.S;
 		const $dash = this.$body.find(".spos-dash");
 		this.loading = true;
-		this.$body.find(".spos-refresh").prop("disabled", true);
+		this.$refresh.prop("disabled", true);
 		let d;
 		try {
 			d = await S.get("pos.get_dashboard");
@@ -69,7 +71,7 @@ class SposHome {
 			return;
 		} finally {
 			this.loading = false;
-			this.$body.find(".spos-refresh").prop("disabled", false);
+			this.$refresh.prop("disabled", false);
 		}
 		this.render_head(d);
 		$dash.html(`
@@ -109,41 +111,41 @@ class SposHome {
 		const mine = d.scope === "mine";
 		return [
 			S.kpi_card({
-				label: __("Today's Sales"), value_html: sales_html, icon: "income",
+				label: __("Today's Sales"), value_html: sales_html, icon: "receipt-indian-rupee",
 				sub: __("{0} invoices · {1} credit notes · as invoiced", [k.invoices_today || 0, k.credit_notes_today || 0]),
 				route: "spos-transactions",
 			}),
 			S.kpi_card({
-				label: __("Today's Transactions"), value_html: n(k.transactions_today), icon: "list-alt",
+				label: __("Today's Transactions"), value_html: n(k.transactions_today), icon: "receipt",
 				sub: __("{0} completed · confirmed checkouts only", [k.completed_today || 0]), route: "spos-transactions",
 			}),
 			S.kpi_card({
-				label: __("Open POS Counters"), value_html: n(k.open_counters), icon: "retail",
+				label: __("Open POS Counters"), value_html: n(k.open_counters), icon: "store",
 				sub: mine ? __("Your open counter sessions") : __("Counter sessions open now"), route: "spos-counters",
 			}),
 			S.kpi_card({
-				label: __("Pending Invoice Recovery"), value_html: n(k.pending_recovery), icon: "refresh",
+				label: __("Pending Invoice Recovery"), value_html: n(k.pending_recovery), icon: "history",
 				state: pending(k.pending_recovery), state_label: k.pending_recovery ? __("Needs retry") : __("Nothing pending"),
 				sub: __("Failed invoice operations"), route: S.can("oversee") ? "spos-recovery" : "spos-transactions",
 			}),
 			S.kpi_card({
-				label: __("Partially Completed"), value_html: n(k.partially_completed), icon: "branch",
+				label: __("Partially Completed"), value_html: n(k.partially_completed), icon: "git-branch",
 				state: k.partially_completed ? "warn" : "ok", state_label: k.partially_completed ? __("Action needed") : __("None open"),
 				sub: __("Some businesses not invoiced"), route: "spos-transactions", query: { status: "Partially Completed" },
 			}),
 			S.kpi_card({
-				label: __("Failed Operations"), value_html: n(k.failed_operations_today), icon: "close-alt",
+				label: __("Failed Operations"), value_html: n(k.failed_operations_today), icon: "circle-x",
 				state: pending(k.failed_operations_today), state_label: k.failed_operations_today ? __("Check the log") : __("None today"),
 				sub: __("Today, from the operation log"),
 				route: S.can("oversee") ? "List/Sanvidhi Operation Log" : null, query: { status: "Failed" },
 			}),
 			S.kpi_card({
-				label: __("Cash Short / Excess"), value_html: n(k.cash_pending_review), icon: "money-coins-1",
+				label: __("Cash Short / Excess"), value_html: n(k.cash_pending_review), icon: "banknote",
 				state: k.cash_pending_review ? "warn" : "ok", state_label: k.cash_pending_review ? __("Review needed") : __("Nothing to review"),
 				sub: __("Closed sessions pending review: {0}", [k.sessions_pending_review || 0]), route: "spos-counters",
 			}),
 			S.kpi_card({
-				label: __("Connected Businesses"), value_html: `${n(k.businesses_connected)} <span class="spos-muted">/ ${n(k.businesses_enabled)}</span>`, icon: "integration",
+				label: __("Connected Businesses"), value_html: `${n(k.businesses_connected)} <span class="spos-muted">/ ${n(k.businesses_enabled)}</span>`, icon: "plug",
 				state: !k.businesses_enabled ? "" : connected_all ? "ok" : "warn",
 				state_label: !k.businesses_enabled ? "" : connected_all ? __("All connected") : __("{0} not connected", [k.businesses_enabled - k.businesses_connected]),
 				sub: k.businesses_enabled ? __("Based on the last connection test") : __("No business site configured"),
@@ -156,15 +158,15 @@ class SposHome {
 		const S = this.S;
 		const k = d.kpis || {};
 		const t = [];
-		if (S.can("sell")) t.push(S.tile({ label: __("Open POS"), route: "spos-terminal", icon: "retail" }));
-		t.push(S.tile({ label: __("Transactions"), route: "spos-transactions", icon: "list-alt" }));
-		t.push(S.tile({ label: __("Product Browser"), route: "spos-products", icon: "stock" }));
-		if (S.can("sell")) t.push(S.tile({ label: __("Customers"), route: "spos-customers", icon: "customer" }));
-		if (S.can("manage")) t.push(S.tile({ label: __("Returns"), route: "spos-returns", icon: "change" }));
-		if (S.can("oversee")) t.push(S.tile({ label: __("Invoice Recovery"), route: "spos-recovery", icon: "refresh", count: k.pending_recovery, count_state: "alert" }));
-		t.push(S.tile({ label: __("POS Counters"), route: "List/Sanvidhi POS Terminal", icon: "sell" }));
-		t.push(S.tile({ label: __("Counter Sessions"), route: "List/Sanvidhi POS Counter Session", icon: "today", count: k.sessions_pending_review, title: __("Closed sessions pending review") }));
-		t.push(S.tile({ label: __("Cash Movements"), route: "List/Sanvidhi POS Cash Movement", icon: "money-coins-1" }));
+		if (S.can("sell")) t.push(S.tile({ label: __("Open POS"), route: "spos-terminal", icon: "store" }));
+		t.push(S.tile({ label: __("Transactions"), route: "spos-transactions", icon: "receipt" }));
+		t.push(S.tile({ label: __("Product Browser"), route: "spos-products", icon: "package" }));
+		if (S.can("sell")) t.push(S.tile({ label: __("Customers"), route: "spos-customers", icon: "users" }));
+		if (S.can("manage")) t.push(S.tile({ label: __("Returns"), route: "spos-returns", icon: "undo-2" }));
+		if (S.can("oversee")) t.push(S.tile({ label: __("Invoice Recovery"), route: "spos-recovery", icon: "history", count: k.pending_recovery, count_state: "alert" }));
+		t.push(S.tile({ label: __("POS Counters"), route: "List/Sanvidhi POS Terminal", icon: "monitor-dot" }));
+		t.push(S.tile({ label: __("Counter Sessions"), route: "List/Sanvidhi POS Counter Session", icon: "calendar-clock", count: k.sessions_pending_review, title: __("Closed sessions pending review") }));
+		t.push(S.tile({ label: __("Cash Movements"), route: "List/Sanvidhi POS Cash Movement", icon: "arrow-left-right" }));
 		return t.join("");
 	}
 
@@ -173,7 +175,7 @@ class SposHome {
 		const k = d.kpis || {};
 		const L = (label, route, cond = true, extra = {}) => (cond ? [{ label, route, ...extra }] : []);
 		const groups = [
-			{ title: __("Operations"), icon: "sell", links: [
+			{ title: __("Operations"), icon: "store", links: [
 				...L(__("POS Counter"), "spos-terminal", S.can("sell")),
 				...L(__("Transactions"), "spos-transactions"),
 				...L(__("Product Browser"), "spos-products"),
@@ -181,22 +183,22 @@ class SposHome {
 				...L(__("Returns"), "spos-returns", S.can("manage")),
 				...L(__("Invoice Recovery"), "spos-recovery", S.can("oversee"), { count: k.pending_recovery }),
 			] },
-			{ title: __("Counter & Cash Management"), icon: "money-coins-1", links: [
+			{ title: __("Counter & Cash Management"), icon: "banknote", links: [
 				...L(__("POS Counters"), "List/Sanvidhi POS Terminal"),
 				...L(__("POS Counter Management"), "spos-counters", true, { count: k.cash_pending_review }),
 				...L(__("Counter Sessions"), "List/Sanvidhi POS Counter Session"),
 				...L(__("Cash Movements"), "List/Sanvidhi POS Cash Movement"),
 			] },
-			{ title: __("Integrations"), icon: "integration", links: [
+			{ title: __("Integrations"), icon: "plug", links: [
 				...L(__("ERPNext Site Connections"), "List/Sanvidhi Site Connection", S.can("oversee")),
 				...L(__("Customer Mappings"), "List/Sanvidhi Customer Mapping"),
 				...L(__("Operation Log"), "List/Sanvidhi Operation Log", S.can("oversee")),
 			] },
-			{ title: __("Administration"), icon: "setting", links: [
+			{ title: __("Administration"), icon: "settings", links: [
 				...L(__("POS Profiles"), "List/Sanvidhi POS Profile"),
 				...L(__("POS Settings"), "Form/Sanvidhi POS Settings/Sanvidhi POS Settings", S.can("oversee")),
 			] },
-			{ title: __("Reports"), icon: "chart", links: (SposHome.REPORTS || []).filter((r) => S.can(r.roles)).map((r) => ({ label: __(r.label), route: `query-report/${r.name}` })) },
+			{ title: __("Reports"), icon: "chart-column", links: (SposHome.REPORTS || []).filter((r) => S.can(r.roles)).map((r) => ({ label: __(r.label), route: `query-report/${r.name}` })) },
 		];
 		return groups.map((g) => S.link_group(g)).join("");
 	}
@@ -222,7 +224,7 @@ class SposHome {
 				S.can("manage") ? { label: __("Add a site connection"), route: "List/Sanvidhi Site Connection" } : null);
 		}
 		return `<div class="spos-table-wrap"><table class="spos-table spos-table-fixed spos-min-560">
-			<colgroup><col style="width:22%"><col style="width:22%"><col style="width:20%"><col style="width:13%"><col style="width:13%"><col style="width:10%"></colgroup>
+			<colgroup><col style="width:20%"><col style="width:19%"><col style="width:18%"><col style="width:14%"><col style="width:14%"><col style="width:15%"></colgroup>
 			<thead><tr><th>${__("Business")}</th><th>${__("Company")}</th><th>${__("Connection")}</th><th>${__("Last Test")}</th>
 				<th title="${__("Last successful product synchronisation")}">${__("Last Sync")}</th><th>${__("Invoicing")}</th></tr></thead>
 			<tbody>${d.sites.map((s) => `<tr>

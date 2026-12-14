@@ -12,7 +12,7 @@
 */
 
 /* Frappe gives page containers no inner padding (list views add their own 15px); match that inset. */
-.layout-main-section.spos-page { padding-left: var(--padding-md, 15px); padding-right: var(--padding-md, 15px); }
+.layout-main-section.spos-page { padding: var(--padding-md, 16px) var(--padding-md, 15px) 0; }
 .spos-page {
 	--spos-gap-xs: 4px; --spos-gap-sm: 8px; --spos-gap-md: 12px; --spos-gap: 16px; --spos-gap-lg: 24px;
 	--spos-radius: 10px; --spos-radius-sm: 6px; --spos-row-h: 40px;
@@ -39,7 +39,7 @@
 .spos-table tr.spos-click { cursor: pointer; }
 .spos-table tr.spos-click:hover td, .spos-table tr.spos-click:focus-visible td { background: var(--fg-hover-color); }
 .spos-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
-.spos-toolbar .form-control { max-width: 240px; height: 32px; }
+.spos-toolbar .form-control { height: 32px; }
 .spos-toolbar .btn { height: 32px; }
 .spos-hero { display: flex; align-items: center; gap: 16px; margin-bottom: var(--spos-gap, 16px); }
 .spos-hero img { width: 44px; height: 44px; }
@@ -50,17 +50,18 @@
 .spos-page .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .spos-page :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
-/* page header: brand/title on the left, context and actions on the right */
-.spos-page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-.spos-page-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.spos-page-brand img { width: 44px; height: 44px; flex: none; }
-.spos-page-brand h2 { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.25; }
-.spos-page-brand p { margin: 2px 0 0; color: var(--text-muted); font-size: var(--text-sm); }
-.spos-page-context { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--text-muted); font-size: var(--text-sm); }
+/* page context strip: the page title and actions live in Frappe's own page head; this slim strip under it
+   carries the brand line on the left and the context (date, user, scope, freshness) on the right */
+.spos-page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+	padding: 10px 16px; background: var(--card-bg); border: 1px solid var(--border-color); border-radius: var(--spos-radius, 10px); }
+.spos-page-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.spos-page-brand img { width: 32px; height: 32px; flex: none; }
+.spos-page-brand h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.3; }
+.spos-page-brand p { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.3; }
+.spos-page-context { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; color: var(--text-muted); font-size: var(--text-sm); }
+.spos-page-context > span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.spos-page-context svg { flex: none; margin: 0; }
 .spos-page-context b { color: var(--text-color); font-weight: 600; }
-.spos-page-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.spos-page-actions .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
-.spos-page-actions .btn svg { margin: 0; flex: none; }
 
 /* sections */
 .spos-section { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
@@ -68,38 +69,51 @@
 	font-size: 12px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-muted); }
 .spos-section-title .spos-link { text-transform: none; letter-spacing: 0; font-weight: 500; }
 
-/* KPI cards: equal height, label + value + context line, optional status word */
+/* KPI cards: every card has the same three rows, so all cards line up across a row:
+   [icon] label  /  value ........ [status pill]  /  one muted context line.
+   All borders are 1px; a card needing attention gets a coloured border, icon and pill (never colour alone). */
 .spos-kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--spos-gap, 16px); align-items: stretch; }
-.spos-kpi { container-type: inline-size; position: relative; display: flex; flex-direction: column; gap: 6px; min-height: 116px; height: 100%; min-width: 0;
-	color: inherit; text-decoration: none !important; border-left-width: 4px; border-left-color: var(--border-color); }
-a.spos-kpi:hover { border-color: var(--gray-400); border-left-color: inherit; box-shadow: var(--shadow-sm); }
-.spos-kpi-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.spos-kpi-label { font-weight: 600; color: var(--text-muted); font-size: var(--text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.spos-kpi-icon { flex: none; color: var(--text-muted); display: inline-flex; }
-.spos-kpi-value { font-size: clamp(16px, 10cqi, 24px); font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spos-kpi { container-type: inline-size; position: relative; display: flex; flex-direction: column; gap: 10px; min-height: 120px; height: 100%; min-width: 0;
+	color: inherit; text-decoration: none !important; }
+a.spos-kpi:hover { border-color: var(--gray-400); box-shadow: var(--shadow-sm); }
+.spos-kpi-top { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.spos-kpi-icon { flex: none; width: 30px; height: 30px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center;
+	background: var(--bg-light-gray, var(--fg-hover-color)); color: var(--text-muted); }
+.spos-kpi-icon svg { margin: 0; }
+.spos-kpi-label { flex: 1; min-width: 0; font-weight: 600; color: var(--text-muted); font-size: var(--text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spos-kpi-main { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.spos-kpi-value { min-width: 0; font-size: clamp(18px, 10cqi, 26px); font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .spos-kpi-value .spos-kpi-money { font-size: 18px; line-height: 1.3; }
-.spos-kpi-sub { margin-top: auto; color: var(--text-muted); font-size: 12px; line-height: 1.35; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.spos-kpi-state { font-weight: 600; white-space: nowrap; }
-.spos-kpi.is-alert { border-left-color: var(--red-500); }
-.spos-kpi.is-alert .spos-kpi-state, .spos-kpi.is-alert .spos-kpi-icon { color: var(--red-600); }
-.spos-kpi.is-warn { border-left-color: var(--orange-500); }
-.spos-kpi.is-warn .spos-kpi-state, .spos-kpi.is-warn .spos-kpi-icon { color: var(--orange-600); }
-/* calm cards keep the neutral border; only cards needing attention get a coloured edge */
-.spos-kpi.is-ok .spos-kpi-state { color: var(--green-600); }
+.spos-kpi-state { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 18px;
+	white-space: nowrap; background: var(--bg-green, var(--green-50)); color: var(--green-700); }
+.spos-kpi-state svg { margin: 0; }
+.spos-kpi-state.is-warn { background: var(--bg-orange, var(--orange-50)); color: var(--orange-700); }
+.spos-kpi-state.is-alert { background: var(--bg-red, var(--red-50)); color: var(--red-700); }
+.spos-kpi-state.is-neutral { background: var(--bg-light-gray, var(--fg-hover-color)); color: var(--text-muted); }
+.spos-kpi-sub { margin-top: auto; color: var(--text-muted); font-size: 12px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spos-kpi.is-alert { border-color: var(--red-300); }
+.spos-kpi.is-alert .spos-kpi-icon { background: var(--bg-red, var(--red-50)); color: var(--red-600); }
+.spos-kpi.is-warn { border-color: var(--orange-300); }
+.spos-kpi.is-warn .spos-kpi-icon { background: var(--bg-orange, var(--orange-50)); color: var(--orange-600); }
 
 /* quick access tiles (columns balanced by common.js fit_tiles; this is the no-JS fallback) */
-.spos-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
-.spos-tile { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 10px 12px; min-width: 0;
+.spos-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; }
+/* launcher tiles: icon above a label of up to two lines, so a full set fits one row on a desktop */
+.spos-tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 92px;
+	padding: 14px 10px 12px; min-width: 0; text-align: center;
 	background: var(--card-bg); border: 1px solid var(--border-color); border-radius: var(--spos-radius, 10px);
 	color: var(--text-color) !important; text-decoration: none !important; }
 .spos-tile:hover { border-color: var(--gray-400); box-shadow: var(--shadow-sm); }
-.spos-tile-icon { flex: none; width: 32px; height: 32px; border-radius: var(--spos-radius-sm, 6px); background: var(--bg-light-gray, var(--fg-hover-color));
+.spos-tile-icon { flex: none; width: 36px; height: 36px; border-radius: 8px; background: var(--bg-light-gray, var(--fg-hover-color));
 	display: inline-flex; align-items: center; justify-content: center; color: var(--text-color); }
-.spos-tile-label { flex: 1; min-width: 0; font-weight: 500; font-size: var(--text-sm); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; }
-.spos-count { flex: none; min-width: 22px; height: 22px; padding: 0 7px; border-radius: 11px; font-size: 12px; font-weight: 600;
+.spos-tile-icon svg { margin: 0; }
+.spos-tile-label { max-width: 100%; font-weight: 500; font-size: var(--text-sm); line-height: 1.3; overflow: hidden;
+	display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.spos-tile > span.spos-count { position: absolute; top: 8px; right: 8px; }
+span.spos-count { flex: none; min-width: 22px; height: 22px; padding: 0 7px; border-radius: 11px; font-size: 12px; font-weight: 600;
 	display: inline-flex; align-items: center; justify-content: center; background: var(--bg-orange, var(--orange-100)); color: var(--orange-700); }
-.spos-count.is-alert { background: var(--bg-red, var(--red-100)); color: var(--red-700); }
-.spos-count.is-info { background: var(--bg-blue, var(--blue-100)); color: var(--blue-700); }
+span.spos-count.is-alert { background: var(--bg-red, var(--red-100)); color: var(--red-700); }
+span.spos-count.is-info { background: var(--bg-blue, var(--blue-100)); color: var(--blue-700); }
 
 /* grouped link cards */
 .spos-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--spos-gap, 16px); align-items: stretch; }
@@ -138,9 +152,16 @@ a.spos-kpi:hover { border-color: var(--gray-400); border-left-color: inherit; bo
 	.spos-kpi { min-height: 100px; padding: 12px; }
 	.spos-kpi-value { font-size: clamp(16px, 10cqi, 20px); }
 	.spos-kpi-value .spos-kpi-money { font-size: 16px; }
-	.spos-page-actions { width: 100%; }
-	.spos-page-actions .btn { flex: 1; }
-	.spos-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+	.spos-kpi-main { flex-wrap: wrap; gap: 4px 8px; }
+	.spos-kpi-sub { white-space: normal; }
+	/* phones: a KPI title wraps to two lines instead of being cut off */
+	.spos-kpi-top { align-items: flex-start; gap: 8px; }
+	.spos-kpi-icon { width: 26px; height: 26px; }
+	.spos-kpi-label { white-space: normal; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+	.spos-page-head { padding: 10px 12px; }
+	.spos-page-brand p { display: none; }
+	.spos-tiles { gap: 8px; }
+	.spos-tile { min-height: 84px; padding: 12px 6px 10px; }
 	.spos-table td { height: auto; }
 }
 
@@ -150,8 +171,11 @@ a.spos-kpi:hover { border-color: var(--gray-400); border-left-color: inherit; bo
 .spos-page [hidden] { display: none !important; }
 .spos-stack > .spos-note { margin: 0; }
 .spos-split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); gap: var(--spos-gap, 16px); align-items: start; }
-.spos-split.is-master { grid-template-columns: minmax(260px, 1fr) minmax(0, 2fr); }
+.spos-split.is-master { grid-template-columns: minmax(260px, 1fr) minmax(0, 2fr); align-items: stretch; }
 .spos-split > * { min-width: 0; display: flex; flex-direction: column; gap: var(--spos-gap, 16px); }
+/* master/detail: both cards run to the same height; an empty detail centres its message */
+.spos-split.is-master > * > .spos-panel:only-child { flex: 1; }
+.spos-split.is-master .spos-detail > .spos-empty:only-child { flex: 1; justify-content: center; }
 .spos-panel > header h5 { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; min-width: 0; }
 .spos-panel-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--text-sm); }
 .spos-panel > .spos-note:first-of-type { margin-top: 0; }
@@ -160,8 +184,16 @@ a.spos-kpi:hover { border-color: var(--gray-400); border-left-color: inherit; bo
 .spos-check input { margin: 0; }
 .spos-toolbar { margin-bottom: 0; }
 .spos-left .spos-toolbar { margin-bottom: 8px; }
-.spos-toolbar .form-control { flex: 1 1 150px; max-width: 220px; }
-.spos-toolbar .spos-q { flex: 2 1 240px; max-width: 340px; }
+/* filter bars run the full width of the page: search takes twice the share of each filter */
+.spos-toolbar > .form-control, .spos-toolbar > .spos-field { flex: 1 1 160px; max-width: none; }
+.spos-toolbar > .spos-q { flex: 2 1 280px; max-width: none; }
+.spos-toolbar > .spos-check { flex: none; }
+/* a labelled control (date ranges): the label sits inside the control box, so the bar keeps one height */
+.spos-field { display: flex; align-items: center; gap: 4px; margin: 0; height: 32px; min-width: 0; padding-left: 10px;
+	border-radius: var(--border-radius, 6px); background: var(--control-bg); font-weight: normal; }
+.spos-field > span { flex: none; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.spos-field > .form-control { flex: 1; min-width: 0; height: 32px; background: transparent; padding-left: 4px; }
+.spos-field:focus-within { box-shadow: 0 0 0 2px var(--gray-300); }
 .spos-desc { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* in table rows a long business name must not widen its column (the badge carries the full name as a title) */
 .spos-table-wrap:not(.is-stacked) > .spos-table:not(.spos-table-fixed) .spos-site-badge { max-width: 170px; }
@@ -182,8 +214,8 @@ a.spos-kpi:hover { border-color: var(--gray-400); border-left-color: inherit; bo
 }
 @media (max-width: 640px) {
 	.spos-card { padding: 12px; }
-	.spos-toolbar .form-control, .spos-toolbar .spos-q { flex: 1 1 100%; max-width: none; }
-	.spos-toolbar input[type="date"] { flex: 1 1 calc(50% - 4px); }
+	.spos-toolbar > .form-control, .spos-toolbar > .spos-q { flex: 1 1 100%; max-width: none; }
+	.spos-toolbar > .spos-field { flex: 1 1 calc(50% - 4px); }
 }
 
 /* stacked tables: common.js adds .is-stacked to a wrapper whose table does not fit it; each row then becomes
@@ -263,6 +295,9 @@ a.spos-kpi:hover { border-color: var(--gray-400); border-left-color: inherit; bo
 .spos-product .spos-price { font-weight: 700; }
 .spos-stock-ok { color: var(--green-600); } .spos-stock-low { color: var(--orange-600); } .spos-stock-out { color: var(--red-600); }
 .spos-more { text-align: center; margin: 12px 0; }
+/* a message in the product grid spans the whole grid, not one product column */
+.spos-products > .spos-empty { grid-column: 1 / -1; }
+.spos-counter-bar:empty { display: none; }
 
 .spos-cart { display: flex; flex-direction: column; max-height: calc(100vh - 90px); }
 .spos-cart-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
@@ -331,7 +366,7 @@ a.spos-kpi:hover { border-color: var(--gray-400); border-left-color: inherit; bo
 /* ---------------------------------------------------------------- denomination counting */
 /* The grid sizes itself to its own box (container query), not the window: in the close dialog it has
    only half the dialog width, so notes and coins stack in one column when two would not fit. */
-.spos-count { container-type: inline-size; }
+div.spos-count { container-type: inline-size; }
 .spos-count-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px 20px; }
 @container (min-width: 740px) {
 	.spos-count-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }

@@ -130,7 +130,7 @@ class SposCustomers {
 				rows = await S.get("customers.search_remote_customers", { site_connection: site, query: d.get_value("q") || "" });
 				render();
 			} catch (e) {
-				$res.html(S.empty_state(__("Could not search this business."), "alert-triangle"));
+				$res.html(S.empty_state(__("Could not search this business."), "triangle-alert"));
 			}
 		}, 400);
 		d.fields_dict.q.$input.on("input", search);

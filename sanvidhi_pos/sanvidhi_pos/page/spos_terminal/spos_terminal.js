@@ -214,7 +214,7 @@ class SposTerminal {
 		const $site = this.$body.find(".spos-site-filter").empty().append(`<option value="">${__("All businesses")}</option>`);
 		(this.profile.sites || []).forEach((s) => $site.append(`<option value="${this.S.esc(s.name)}">${this.S.esc(s.site_name)}</option>`));
 		if (!(this.profile.sites || []).length) {
-			this.$products.html(this.S.empty_state(__("No enabled business sites in POS profile {0}.", [this.profile.name]), "alert-triangle"));
+			this.$products.html(this.S.empty_state(__("No enabled business sites in POS profile {0}.", [this.profile.name]), "triangle-alert"));
 			return;
 		}
 		await this.pick_terminal();
@@ -279,7 +279,7 @@ class SposTerminal {
 			this.start += r.items.length;
 			this.render_products(r.has_more);
 		} catch (e) {
-			this.$products.html(this.S.empty_state(__("Could not load products."), "alert-triangle"));
+			this.$products.html(this.S.empty_state(__("Could not load products."), "triangle-alert"));
 		}
 	}
 
@@ -782,7 +782,7 @@ class SposTerminal {
 				rows = await S.get("customers.search_remote_customers", { site_connection: site, query: d.get_value("q") || "", pos_profile: this.profile.name });
 				render();
 			} catch (e) {
-				$res.html(S.empty_state(__("Could not search this business."), "alert-triangle"));
+				$res.html(S.empty_state(__("Could not search this business."), "triangle-alert"));
 			}
 		}, 400);
 		$res.on("click", ".spos-link", async (e) => {
