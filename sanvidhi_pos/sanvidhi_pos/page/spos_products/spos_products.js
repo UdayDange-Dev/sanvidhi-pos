@@ -77,7 +77,7 @@ class SposProducts {
 					<td class="spos-muted">${(p.barcodes || []).map(S.esc).join("<br>")}</td>
 					<td class="text-right">${p.has_price ? S.money(p.selling_rate, p.currency) : `<span class="spos-stock-out">${__("No price")}</span>`}</td>
 					<td class="text-right">${p.is_stock_item ? S.esc(flt(p.stock_qty)) : `<span class="spos-muted">${__("n/a")}</span>`}</td>
-					<td class="spos-muted">${S.esc(p.warehouse || "")}</td><td class="spos-muted">${S.esc(p.fetched_at ? comment_when(p.fetched_at) : "")}</td></tr>`).join("")}
+					<td class="spos-muted">${S.esc(p.warehouse || "")}</td><td class="spos-muted">${S.when(p.fetched_at)}</td></tr>`).join("")}
 				</tbody></table>`
 			: S.empty_state(__("No products. Configure a business site and synchronise its products.")));
 		f(".spos-more").html(r.has_more ? `<div class="spos-more"><button class="btn btn-default btn-sm">${__("Load more")}</button></div>` : "");

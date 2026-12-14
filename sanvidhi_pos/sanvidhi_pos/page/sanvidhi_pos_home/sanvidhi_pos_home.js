@@ -3,7 +3,10 @@
 //
 // Sanvidhi POS Home: today's POS activity and the health of each connected business.
 // Counts are local POS figures. Money figures are invoice totals reported by each business, shown
-// per business and per currency, never added up into one "company" figure.
+// per currency and never added across currencies.
+//
+// The API returns raw values (dates as "YYYY-MM-DD HH:MM:SS", numbers, plain text). All formatting
+// happens here, and every value is escaped before it is placed in HTML.
 
 frappe.pages["sanvidhi-pos-home"].on_page_load = function (wrapper) {
 	const page = frappe.ui.make_app_page({ parent: wrapper, title: __("Sanvidhi POS"), single_column: true });
@@ -23,74 +26,127 @@ class SposHome {
 		this.page = page;
 		this.S = window.spos;
 		this.S.nav_buttons(page, "sanvidhi-pos-home");
-		if (frappe.user.has_role(["Sanvidhi POS Cashier", "Sanvidhi POS Manager", "Sanvidhi POS Administrator", "System Manager"])) {
-			page.set_primary_action(__("Open POS Terminal"), () => frappe.set_route("spos-terminal"), "monitor");
-		}
-		page.set_secondary_action(__("Refresh"), () => this.load());
-		this.$body = $(`<div>
-			<div class="spos-hero">
-				<img src="/assets/sanvidhi_pos/images/sanvidhi-pos-logo.svg" alt="">
-				<div><h2>${__("Sanvidhi POS")}</h2><p>${__("One Checkout. Multiple Businesses. One Experience.")}</p></div>
+		const can_sell = frappe.user.has_role(["Sanvidhi POS Cashier", "Sanvidhi POS Manager", "Sanvidhi POS Administrator", "System Manager"]);
+		this.$body = $(`<div class="spos-dashboard">
+			<div class="spos-dash-header">
+				<div class="spos-dash-brand">
+					<img src="/assets/sanvidhi_pos/images/sanvidhi-pos-logo.svg" alt="">
+					<div><h2>${__("Sanvidhi POS")}</h2><p>${__("One Checkout. Multiple Businesses. One Experience.")}</p></div>
+				</div>
+				<div class="spos-dash-actions">
+					<span class="spos-muted spos-dash-updated"></span>
+					<button class="btn btn-default btn-sm spos-refresh">${frappe.utils.icon("refresh", "sm")} ${__("Refresh")}</button>
+					${can_sell ? `<button class="btn btn-primary btn-sm spos-open-terminal">${frappe.utils.icon("monitor", "sm")} ${__("Open POS Terminal")}</button>` : ""}
+				</div>
 			</div>
 			<div class="spos-dash"></div>
 		</div>`).appendTo(page.main);
+		this.$body.find(".spos-refresh").on("click", () => this.load());
+		this.$body.find(".spos-open-terminal").on("click", () => frappe.set_route("spos-terminal"));
 		this.load();
 	}
 
 	async load() {
 		const S = this.S;
+		const $dash = this.$body.find(".spos-dash");
 		let d;
 		try {
 			d = await S.get("pos.get_dashboard");
 		} catch (e) {
-			this.$body.find(".spos-dash").html(S.empty_state(__("You do not have access to Sanvidhi POS. Ask an administrator for a POS role."), "lock"));
+			$dash.html(S.empty_state(__("You do not have access to Sanvidhi POS. Ask an administrator for a POS role."), "lock"));
 			return;
 		}
-		const L = d.local;
-		const kpi = (value, label, cls = "") => `<div class="spos-card spos-kpi ${cls}"><div class="spos-kpi-value">${S.esc(value)}</div><div class="spos-kpi-label">${S.esc(label)}</div></div>`;
-		const site_totals = (d.site_totals || []).length
-			? `<table class="spos-table"><thead><tr><th>${__("Business")}</th><th>${__("Currency")}</th><th class="text-right">${__("Invoices")}</th>
-				<th class="text-right">${__("Sales (as invoiced)")}</th><th class="text-right">${__("Returns")}</th></tr></thead><tbody>
-				${d.site_totals.map((s) => `<tr><td>${S.site_badge(s.site_name, s.site_connection)}</td><td>${S.esc(s.currency || "")}</td>
-					<td class="text-right">${S.esc(s.invoices)}</td><td class="text-right">${S.money(s.sales, s.currency)}</td>
-					<td class="text-right">${s.returns ? S.money(-Math.abs(s.returns), s.currency) : "—"}</td></tr>`).join("")}</tbody></table>`
-			: S.empty_state(__("No invoices yet today."));
-		const sites = (d.sites || []).length
-			? `<table class="spos-table"><thead><tr><th>${__("Business")}</th><th>${__("Company")}</th><th>${__("Connection")}</th><th>${__("Last test")}</th><th>${__("Products synced")}</th><th>${__("Invoicing")}</th></tr></thead><tbody>
-				${d.sites.map((s) => `<tr class="spos-click" data-site="${S.esc(s.name)}"><td>${S.site_badge(s.site_name, s.name)}</td><td>${S.esc(s.company)}</td>
-					<td>${S.indicator(s.connection_status)}</td><td class="spos-muted">${S.esc(s.last_connection_test ? comment_when(s.last_connection_test) : __("never"))}</td>
-					<td class="spos-muted">${S.esc(s.last_successful_sync ? comment_when(s.last_successful_sync) : __("never"))}</td>
-					<td>${s.invoice_creation_enabled ? __("On") : `<span class="spos-muted">${__("Off")}</span>`}</td></tr>`).join("")}</tbody></table>`
-			: S.empty_state(__("No business site is configured yet."), "link");
-		const recent = (d.recent_transactions || []).length
-			? `<table class="spos-table">${d.recent_transactions.map((t) => `<tr class="spos-click" data-txn="${S.esc(t.name)}"><td><b>${S.esc(t.name)}</b>
-				<div class="spos-muted">${S.esc(t.customer_name || __("Walk-in"))} · ${S.datetime(t.posting_datetime)}</div></td>
-				<td class="text-right">${t.invoice_references ? S.money(t.invoice_total, t.currency) : ""}</td><td class="text-right">${S.indicator(t.status)}</td></tr>`).join("")}</table>`
-			: S.empty_state(__("No transactions yet."));
-		const invoices = (d.recent_invoices || []).length
-			? `<table class="spos-table">${d.recent_invoices.map((b) => `<tr class="spos-click" data-txn="${S.esc(b.transaction)}"><td><b>${S.esc(b.remote_invoice)}</b>
-				<div class="spos-muted">${S.esc(b.site_connection)} · ${S.esc(b.transaction)}${b.batch_type === "Return" ? " · " + __("credit note") : ""}</div></td>
-				<td class="text-right">${S.money(b.grand_total, b.currency)}</td></tr>`).join("")}</table>`
-			: S.empty_state(__("No invoices yet."));
-
-		this.$body.find(".spos-dash").html(`
-			<div class="spos-muted" style="margin-bottom:8px">${d.scope === "mine" ? __("Your activity today") : __("All counters today")}</div>
-			<div class="spos-grid spos-kpis">
-				${kpi(L.transactions_today, __("Sales today"))}
-				${kpi(L.completed, __("Completed"))}
-				${kpi(L.partially_completed, __("Partially completed"), L.partially_completed ? "is-warn" : "")}
-				${kpi(L.failed, __("Failed"), L.failed ? "is-alert" : "")}
-				${kpi(L.invoices_submitted, __("Invoices created"))}
-				${kpi(d.open_failures, __("Open invoice failures"), d.open_failures ? "is-alert" : "")}
+		this.$body.find(".spos-dash-updated").html(__("Updated {0}", [S.when(d.generated_at)]));
+		$dash.html(`
+			<div class="spos-muted spos-dash-scope">${d.scope === "mine" ? __("Your activity today") : __("All counters today")}</div>
+			<div class="spos-kpi-grid">${this.kpis(d)}</div>
+			<div class="spos-dash-row">
+				<section class="spos-card spos-panel">
+					<header><h5>${__("Today's Invoices by Business")}</h5></header>
+					${this.site_totals(d)}
+					<div class="spos-note">${__("Each business's own invoice totals, per currency, as reported by its ERPNext. They are not one company's revenue.")}</div>
+				</section>
+				<section class="spos-card spos-panel">
+					<header><h5>${__("Connected Businesses")}</h5></header>
+					${this.sites(d)}
+				</section>
 			</div>
-			<div class="spos-grid" style="grid-template-columns:repeat(auto-fit,minmax(380px,1fr));margin-top:16px">
-				<div class="spos-card"><h5>${__("Today's invoices by business")}</h5>${site_totals}
-					<div class="spos-note">${__("Each business's own invoice totals, per currency. They are not one company's revenue and are not added together.")}</div></div>
-				<div class="spos-card"><h5>${__("Connected businesses")}</h5>${sites}</div>
-				<div class="spos-card"><h5>${__("Recent transactions")}</h5>${recent}</div>
-				<div class="spos-card"><h5>${__("Recent invoice references")}</h5>${invoices}</div>
-			</div>`);
-		this.$body.find("[data-txn]").on("click", (e) => frappe.set_route("spos-transactions", $(e.currentTarget).attr("data-txn")));
-		this.$body.find("[data-site]").on("click", (e) => frappe.set_route("Form", "Sanvidhi Site Connection", $(e.currentTarget).attr("data-site")));
+			<section class="spos-card spos-panel">
+				<header><h5>${__("Recent Transactions")}</h5>
+					<a class="spos-link" href="/desk/spos-transactions">${__("View all")}</a></header>
+				${this.recent(d)}
+			</section>`);
+		$dash.find("[data-txn]").on("click", (e) => frappe.set_route("spos-transactions", $(e.currentTarget).attr("data-txn")));
+		$dash.find("[data-site]").on("click", (e) => frappe.set_route("Form", "Sanvidhi Site Connection", $(e.currentTarget).attr("data-site")));
+	}
+
+	kpis(d) {
+		const S = this.S;
+		const L = d.local || {};
+		const card = (label, value_html, sub, cls = "") => `<div class="spos-card spos-kpi ${cls}">
+			<div class="spos-kpi-label" title="${S.esc(label)}">${S.esc(label)}</div>
+			<div class="spos-kpi-value">${value_html}</div>
+			<div class="spos-kpi-sub">${sub ? S.esc(sub) : "&nbsp;"}</div></div>`;
+		const sales = d.sales_by_currency || [];
+		const sales_html = sales.length
+			? sales.map((s) => `<div class="spos-kpi-money">${S.money(s.amount, s.currency)}</div>`).join("")
+			: S.money(0, frappe.boot.sysdefaults && frappe.boot.sysdefaults.currency);
+		return [
+			card(__("Sales Today"), sales_html, __("{0} transactions · as invoiced, net of returns", [L.transactions_today || 0]), sales.length > 1 ? "is-multi" : ""),
+			card(__("Completed Transactions"), S.esc(L.completed || 0), __("All businesses invoiced")),
+			card(__("Partially Completed"), S.esc(L.partially_completed || 0), __("Some invoices still missing"), L.partially_completed ? "is-warn" : ""),
+			card(__("Failed Transactions"), S.esc(L.failed || 0), __("No invoice could be created"), L.failed ? "is-alert" : ""),
+			card(__("Invoices Created"), S.esc(L.invoices_submitted || 0), L.invoice_in_progress ? __("{0} in progress", [L.invoice_in_progress]) : __("Today, on all businesses")),
+			card(__("Open Invoice Failures"), S.esc(d.open_failures || 0), d.open_failures ? __("Retry from Invoice Recovery") : __("Nothing to recover"), d.open_failures ? "is-alert" : ""),
+		].join("");
+	}
+
+	site_totals(d) {
+		const S = this.S;
+		if (!(d.site_totals || []).length) return S.empty_state(__("No invoices yet today."), "file");
+		return `<div class="spos-table-wrap"><table class="spos-table spos-table-fixed spos-min-400">
+			<colgroup><col style="width:28%"><col style="width:18%"><col style="width:27%"><col style="width:27%"></colgroup>
+			<thead><tr><th>${__("Business")}</th><th class="text-right">${__("Invoices")}</th>
+				<th class="text-right">${__("Sales")}</th><th class="text-right">${__("Returns")}</th></tr></thead>
+			<tbody>${d.site_totals.map((s) => `<tr>
+				<td class="spos-ellipsis">${S.site_badge(s.site_name, s.site_connection)}</td>
+				<td class="text-right">${S.esc(s.invoices)}</td>
+				<td class="text-right">${S.money(s.sales, s.currency)}</td>
+				<td class="text-right">${s.returns ? S.money(-Math.abs(s.returns), s.currency) : "—"}</td></tr>`).join("")}</tbody></table></div>`;
+	}
+
+	sites(d) {
+		const S = this.S;
+		if (!(d.sites || []).length) return S.empty_state(__("No business site is configured yet."), "link");
+		return `<div class="spos-table-wrap"><table class="spos-table spos-table-fixed spos-min-560">
+			<colgroup><col style="width:20%"><col style="width:20%"><col style="width:19%"><col style="width:15%"><col style="width:14%"><col style="width:12%"></colgroup>
+			<thead><tr><th>${__("Business")}</th><th>${__("Company")}</th><th>${__("Connection")}</th><th>${__("Last Test")}</th>
+				<th title="${__("Last successful product synchronisation")}">${__("Last Sync")}</th><th>${__("Invoicing")}</th></tr></thead>
+			<tbody>${d.sites.map((s) => `<tr class="spos-click" data-site="${S.esc(s.name)}">
+				<td class="spos-ellipsis">${S.site_badge(s.site_name, s.name)}</td>
+				<td class="spos-ellipsis" title="${S.esc(s.company)}">${S.text(s.company)}</td>
+				<td>${S.indicator(s.connection_status || "Not Tested")}</td>
+				<td class="spos-muted">${S.when(s.last_connection_test, __("Never"))}</td>
+				<td class="spos-muted">${S.when(s.last_successful_sync, __("Never"))}</td>
+				<td>${s.invoice_creation_enabled ? S.indicator("On") : `<span class="spos-muted">${__("Off")}</span>`}</td></tr>`).join("")}</tbody></table></div>`;
+	}
+
+	recent(d) {
+		const S = this.S;
+		if (!(d.recent_transactions || []).length) return S.empty_state(__("No transactions yet."), "list");
+		const refs = (t) => (t.invoice_references || "").split(",").map((r) => r.trim()).filter(Boolean);
+		const sites = (t) => (t.sites_involved || "").split(",").map((r) => r.trim()).filter(Boolean);
+		return `<div class="spos-table-wrap"><table class="spos-table spos-table-fixed spos-min-760">
+			<colgroup><col style="width:15%"><col style="width:17%"><col style="width:14%"><col style="width:16%"><col style="width:16%"><col style="width:11%"><col style="width:11%"></colgroup>
+			<thead><tr><th>${__("Transaction")}</th><th>${__("Customer")}</th><th>${__("Date")}</th><th>${__("Businesses")}</th>
+				<th>${__("Invoices")}</th><th class="text-right">${__("Amount")}</th><th class="text-right">${__("Status")}</th></tr></thead>
+			<tbody>${d.recent_transactions.map((t) => `<tr class="spos-click" data-txn="${S.esc(t.name)}">
+				<td><b>${S.esc(t.name)}</b>${t.is_return ? `<div class="spos-muted">${__("Return")}</div>` : ""}</td>
+				<td class="spos-ellipsis" title="${S.esc(t.customer_name || "")}">${S.esc(t.customer_name || __("Walk-in"))}</td>
+				<td class="spos-muted" title="${S.datetime(t.posting_datetime)}">${S.when(t.posting_datetime)}</td>
+				<td>${sites(t).length ? sites(t).map((s) => S.site_badge(s, s)).join(" ") : "—"}</td>
+				<td class="spos-muted spos-refs">${refs(t).length ? refs(t).map((r) => `<div class="spos-ellipsis" title="${S.esc(r)}">${S.esc(r)}</div>`).join("") : "—"}</td>
+				<td class="text-right">${t.invoice_references ? S.money(t.invoice_total, t.currency) : "—"}</td>
+				<td class="text-right">${S.indicator(t.status)}</td></tr>`).join("")}</tbody></table></div>`;
 	}
 }

@@ -25,6 +25,11 @@
 		"Draft Created": "blue",
 		Discarded: "gray",
 		Connected: "green",
+		Open: "green",
+		On: "green",
+		Closed: "gray",
+		"Pending Review": "orange",
+		Reviewed: "green",
 		"Not Tested": "gray",
 	};
 
@@ -61,6 +66,19 @@
 
 	function datetime(value) {
 		return value ? esc(frappe.datetime.str_to_user(value)) : "";
+	}
+
+	// Relative time ("3 hours ago") as escaped text, with the full date and time as a tooltip.
+	// Frappe's comment_when() returns HTML and must never be passed through esc().
+	function when(value, empty = "—") {
+		if (!value) return esc(empty);
+		const pretty = frappe.datetime.prettyDate ? frappe.datetime.prettyDate(value) : frappe.datetime.str_to_user(value);
+		return `<span title="${esc(frappe.datetime.str_to_user(value))}">${esc(pretty)}</span>`;
+	}
+
+	// A value or a dash.
+	function text(value) {
+		return value == null || value === "" ? "—" : esc(value);
 	}
 
 	function empty_state(message, icon = "search") {
@@ -173,6 +191,7 @@
 			["spos-returns", __("Returns")],
 			["spos-products", __("Products")],
 			["spos-customers", __("Customers")],
+			["spos-counters", __("Counters")],
 			["List/Sanvidhi Site Connection", __("Site Connections")],
 		];
 		links
@@ -189,6 +208,8 @@
 		indicator,
 		site_badge,
 		datetime,
+		when,
+		text,
 		empty_state,
 		receipt_html,
 		show_receipt,

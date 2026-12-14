@@ -51,6 +51,11 @@ def get_dashboard(cashier: str | None = None) -> dict:
 		elif b.status in ("Submitting", "Draft Created", "Pending"):
 			ops["in_progress"] += 1
 
+	sales_by_currency: dict[str, float] = {}
+	for entry in per_site.values():
+		cur = entry["currency"] or ""
+		sales_by_currency[cur] = flt(sales_by_currency.get(cur, 0) + entry["sales"] - entry["returns"], 2)
+
 	names = site_names_map({k[0] for k in per_site})
 	site_totals = []
 	for entry in per_site.values():
@@ -59,7 +64,7 @@ def get_dashboard(cashier: str | None = None) -> dict:
 
 	sites = get_enabled_sites()
 	recent = frappe.get_all(TXN, filters={"cashier": cashier} if cashier else {},
-		fields=["name", "status", "customer_name", "posting_datetime", "invoice_total", "currency", "is_return", "invoice_references"],
+		fields=["name", "status", "customer_name", "posting_datetime", "invoice_total", "currency", "is_return", "invoice_references", "sites_involved"],
 		order_by="creation desc", limit=10)
 	recent_invoices = frappe.get_all(BATCH, filters={"status": "Submitted", "transaction": ["in", [r.name for r in recent] or [""]]},
 		fields=["transaction", "site_connection", "remote_invoice", "grand_total", "currency", "batch_type", "submitted_on"],
@@ -90,4 +95,7 @@ def get_dashboard(cashier: str | None = None) -> dict:
 		"recent_transactions": recent,
 		"recent_invoices": recent_invoices,
 		"open_failures": frappe.db.count(BATCH, {"status": "Failed"}),
+		# Net of credit notes, per currency, as invoiced by the businesses. Never added across currencies.
+		"sales_by_currency": [{"currency": c, "amount": a} for c, a in sorted(sales_by_currency.items())],
+		"open_counters": frappe.db.count("Sanvidhi POS Counter Session", {"status": "Open", "docstatus": 0, **({"cashier": cashier} if cashier else {})}),
 	}
