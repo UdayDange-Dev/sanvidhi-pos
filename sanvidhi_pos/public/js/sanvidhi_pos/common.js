@@ -185,17 +185,30 @@
 		wrap.classList.remove("is-stacked");
 		if (t.scrollWidth > wrap.clientWidth + 1) wrap.classList.add("is-stacked");
 	}
+	// Quick Access tiles and workspace groups: as many columns as fit (minimum 150 / 240px), spread over
+	// balanced rows, so 9 tiles show as one full row when there is room and as 5 + 4 rather than 7 + 2 when
+	// there is not, and the cards always fill the width.
+	function fit_tiles(grid) {
+		const n = grid.children.length;
+		if (!n) return;
+		const gap = parseFloat(getComputedStyle(grid).columnGap) || 12;
+		const min = grid.classList.contains("spos-groups") ? 240 : 150;
+		const max_cols = Math.max(1, Math.floor((grid.clientWidth + gap) / (min + gap)));
+		const cols = Math.ceil(n / Math.ceil(n / max_cols));
+		grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+	}
 	if (!window.spos_table_fitter && window.ResizeObserver && window.MutationObserver) {
 		const widths = new WeakMap();
+		const fit = (el) => (el.classList.contains("spos-table-wrap") ? fit_table(el) : fit_tiles(el));
 		const ro = new ResizeObserver((entries) => entries.forEach((e) => {
 			const w = Math.round(e.contentRect.width);
 			if (widths.get(e.target) === w) return; // height changes (stacking itself) do not re-measure
 			widths.set(e.target, w);
-			fit_table(e.target);
+			fit(e.target);
 		}));
-		const watch = () => document.querySelectorAll(".spos-table-wrap:not([data-fit])").forEach((w) => {
+		const watch = () => document.querySelectorAll(".spos-table-wrap:not([data-fit]), .spos-tiles:not([data-fit]), .spos-groups:not([data-fit])").forEach((w) => {
 			w.dataset.fit = "1";
-			fit_table(w);
+			fit(w);
 			ro.observe(w);
 		});
 		window.spos_table_fitter = new MutationObserver(watch);

@@ -127,12 +127,12 @@ class SposHome {
 				sub: __("Failed invoice operations"), route: S.can("oversee") ? "spos-recovery" : "spos-transactions",
 			}),
 			S.kpi_card({
-				label: __("Partially Completed"), value_html: n(k.partially_completed), icon: "solid-warning",
+				label: __("Partially Completed"), value_html: n(k.partially_completed), icon: "branch",
 				state: k.partially_completed ? "warn" : "ok", state_label: k.partially_completed ? __("Action needed") : __("None open"),
 				sub: __("Some businesses not invoiced"), route: "spos-transactions", query: { status: "Partially Completed" },
 			}),
 			S.kpi_card({
-				label: __("Failed Operations"), value_html: n(k.failed_operations_today), icon: "solid-error",
+				label: __("Failed Operations"), value_html: n(k.failed_operations_today), icon: "close-alt",
 				state: pending(k.failed_operations_today), state_label: k.failed_operations_today ? __("Check the log") : __("None today"),
 				sub: __("Today, from the operation log"),
 				route: S.can("oversee") ? "List/Sanvidhi Operation Log" : null, query: { status: "Failed" },

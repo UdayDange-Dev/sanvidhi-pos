@@ -176,7 +176,7 @@
    "indent": 1,
    "is_default_module": 0,
    "keep_closed": 0,
-   "label": "Counter & Cash Management",
+   "label": "Counter & Cash",
    "link_type": "DocType",
    "open_in_new_tab": 0,
    "show_arrow": 0,
@@ -375,7 +375,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-15 10:00:00.000000",
+ "modified": "2026-12-15 10:30:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS",
