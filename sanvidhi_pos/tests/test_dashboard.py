@@ -120,8 +120,12 @@ class TestDashboardFigures(SanvidhiTestCase):
 		everyone = pos.get_dashboard()
 		self.assertEqual(everyone["scope"], "all")
 		self.assertEqual(everyone["kpis"]["transactions_today"], 2)
-		self.assertEqual(everyone["kpis"]["businesses_enabled"], 2)
-		self.assertEqual(everyone["kpis"]["businesses_connected"], 2)
+		# A development site may have its own businesses next to the two fake ones.
+		enabled = {"enabled": 1}
+		self.assertEqual(everyone["kpis"]["businesses_enabled"], frappe.db.count("Sanvidhi Site Connection", enabled))
+		self.assertEqual(everyone["kpis"]["businesses_connected"],
+			frappe.db.count("Sanvidhi Site Connection", {**enabled, "connection_status": "Connected"}))
+		self.assertGreaterEqual(everyone["kpis"]["businesses_connected"], 2)
 
 	def test_no_credentials_in_dashboard(self):
 		frappe.set_user(AUDITOR)
@@ -131,25 +135,30 @@ class TestDashboardFigures(SanvidhiTestCase):
 
 
 class TestDashboardCash(CounterTestCase):
+	def kpis(self):
+		frappe.set_user("Administrator")
+		return dashboard_service.get_dashboard()["kpis"]
+
 	def test_cash_variance_pending_review(self):
+		before = self.kpis()  # a development site may have its own counter sessions
 		s = self.open(cash=1000)
 		counter_service.close_session(s.name, counted(980), "₹20 short")
 		matched = self.open(terminal="SPOS-T2", cash=500)
 		counter_service.close_session(matched.name, counted(500))
 		frappe.set_user("Administrator")
 		k = dashboard_service.get_dashboard()["kpis"]
-		self.assertEqual(k["sessions_pending_review"], 2)
-		self.assertEqual(k["cash_pending_review"], 1)  # only the session with a variance
-		self.assertEqual(k["open_counters"], 0)
+		self.assertEqual(k["sessions_pending_review"] - before["sessions_pending_review"], 2)
+		self.assertEqual(k["cash_pending_review"] - before["cash_pending_review"], 1)  # only the session with a variance
+		self.assertEqual(k["open_counters"], before["open_counters"])
 
 		frappe.set_user("spos-manager@example.test")
 		counter_service.review_session(s.name, "Checked")
 		frappe.set_user("Administrator")
-		self.assertEqual(dashboard_service.get_dashboard()["kpis"]["cash_pending_review"], 0)
+		self.assertEqual(self.kpis()["cash_pending_review"], before["cash_pending_review"])
 
 	def test_open_counters_scoped(self):
+		before = self.kpis()["open_counters"]
 		self.open(cash=100)
-		frappe.set_user("Administrator")
-		self.assertEqual(dashboard_service.get_dashboard()["kpis"]["open_counters"], 1)
+		self.assertEqual(self.kpis()["open_counters"], before + 1)
 		self.assertEqual(dashboard_service.get_dashboard(cashier=OTHER_CASHIER)["kpis"]["open_counters"], 0)
 		self.assertEqual(dashboard_service.get_dashboard(cashier=CASHIER)["kpis"]["open_counters"], 1)

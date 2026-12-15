@@ -17,7 +17,8 @@ or change anything on a business site.
    reason and an optional reference.
 4. *Close Counter* shows the expected cash next to a fresh denomination count. The counted total is the
    **counted cash**; the difference is shown live as *Cash Matched*, *Cash Short* or *Cash Excess*, and closing
-   notes are required when it is not zero. After confirmation the session is submitted and can no longer be
+   notes are required when it is not zero. Until a note or coin is entered the drawer is shown as *Not counted
+   yet*, not as short. A drawer that really is empty can be closed at ₹0 after an extra confirmation. After confirmation the session is submitted and can no longer be
    edited or deleted.
 5. A manager reviews the closed session on **POS Counter Management** and marks it reviewed, with notes.
 
@@ -60,10 +61,33 @@ variance is recorded as it is: no movement is created to hide it, and the expect
 - **Sales** count while the transaction is Processing, Completed or Partially Completed. **Refunds** (payments
   recorded on a return) count when the return is Completed or Partially Completed. Cash recorded on Failed or
   Cancelled transactions is listed as *not counted* in the session details, never silently added.
-- A session cannot be closed while one of its transactions is still Pending or Processing.
+- A session cannot be closed while one of its transactions is still Pending or Processing; see
+  [Checkouts in progress](#checkouts-in-progress).
+- Figures follow the session a payment is linked to, not dates, so a session that runs past midnight, or a
+  server in another time zone, does not change them.
 - Each payment is stored once, on one transaction and one session, so it cannot be counted twice. Replacing the
   payments of a transaction whose session is already closed is refused.
 - The drawer currency is the system default currency. Cash in another currency is refused.
+
+## Checkouts in progress
+
+A checkout under review (*Pending*) or being invoiced (*Processing*) could still become a cash sale, so the
+counter stays open until it is resolved. *Close Counter* names each one, with its status and last error, keeps
+its button disabled, and links to the transaction. Closing never finishes, returns or cancels a checkout itself.
+
+- **Pending:** on the transaction page, *Return to cart* keeps the items in Held Carts and *Cancel checkout*
+  cancels it. Both remove its draft invoices on the business sites, so those sites must be reachable. Then use
+  *Check again* in the closing dialog; the count is kept.
+- **Processing:** finishes by itself; failures are handled in Invoice Recovery.
+- On the POS Counter, closing the review dialog in any way other than confirming returns the checkout to the cart,
+  so a review that failed does not stay behind. One left by a closed browser expires after *Preview Expiry*.
+
+## Closing and recording at the same time
+
+Closing, cash movements, recording a payment and confirming a checkout all lock the session row. A payment
+saved just before a close is in its figures; one that arrives after it is refused, and the same session cannot
+be closed twice. The dialog also sends the expected cash the cashier saw: if cash was recorded on the counter
+meanwhile, closing is refused and the dialog shows the new figure. It is compared only, never stored.
 
 ## Businesses
 
@@ -126,8 +150,8 @@ is allowed.
 | `cash_denominations()` | GET | The enabled notes and coins, in counting order. |
 | `open_counter(terminal, denominations, opening_notes?, opening_cash?)` | POST | Open a session. `denominations`: `[{currency_type, denomination, quantity}]`; `opening_cash`, if sent, must equal the counted total. |
 | `record_cash_movement(counter_session, movement_type, amount, reason, reference_no?, notes?)` | POST | Cash In, Cash Out or (managers) Adjustment. |
-| `close_counter(counter_session, denominations, closing_notes?, counted_cash?)` | POST | Close with the closing count and freeze the summary. `counted_cash`, if sent, must equal the counted total. |
-| `get_session(counter_session)` | GET | Session, figures, movements and payments. |
+| `close_counter(counter_session, denominations, closing_notes?, counted_cash?, expected_cash?)` | POST | Close with the closing count and freeze the summary. `counted_cash`, if sent, must equal the counted total; `expected_cash`, if sent, must equal the server's current figure. |
+| `get_session(counter_session)` | GET | Session, figures, movements and payments. `summary.blocking_checkouts`: checkouts in progress (`name`, `status`, `last_error`); `summary.blocking_transactions` holds their names only. |
 | `counter_overview()` | GET | POS counters, open sessions, the first page of closed sessions (`closed`, `closed_more`) and two counts over every closed session in scope: `pending_review` (not yet reviewed) and `discrepancies` (not yet reviewed and beyond the variance tolerance). Cashiers see only their own. |
 | `closed_sessions(start=0, page_length=30, only_issues=0)` | GET | Closed sessions, newest closing first, paged `{rows, has_more}` (at most 100 a page). `only_issues=1`: only sessions pending review or beyond the tolerance, filtered on the server. |
 | `review_session(counter_session, review_notes?)` | POST | Mark a closed session reviewed (managers). |

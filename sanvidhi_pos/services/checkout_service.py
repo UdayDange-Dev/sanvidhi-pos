@@ -224,7 +224,7 @@ def confirm(transaction: str, preview_hash_value: str, request_id: str | None = 
 	if txn.prepared_on and get_datetime(txn.prepared_on) < add_to_date(now_datetime(), minutes=-_expiry_minutes()):
 		raise InvalidStateError(_("The preview expired. Review the checkout again."))
 	if not txn.is_return:
-		txn.counter_session = counter_service.require_checkout_session(txn)
+		txn.counter_session = counter_service.require_checkout_session(txn, hold=True)
 
 	batches = invoice_service.batches_of(txn.name)
 	if not batches or any(b.status != "Draft Created" for b in batches):

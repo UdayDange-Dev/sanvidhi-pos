@@ -43,6 +43,9 @@ The preview shows each business's lines, taxes and totals as computed by that bu
 (price differs from the cached estimate, insufficient stock) and a per-currency payable total. Drafts have
 no accounting or stock effect. A preview hash is computed over every batch's totals.
 
+Closing the review without confirming (button, ✕ or Esc) returns to the cart. A checkout still under review can
+also be returned to the cart or cancelled from its transaction page.
+
 ### 3. Confirm (`confirm_checkout`)
 The cashier confirms the exact preview. The server checks the hash (a changed preview must be re-prepared),
 records the request id (a double click returns the same result), moves the transaction to **Processing** and

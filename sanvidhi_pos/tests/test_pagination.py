@@ -48,10 +48,13 @@ class TestTransactionPaging(SanvidhiTestCase):
 		return [self.cart([{"site_connection": ASFSL, "item_code": "SEED-001", "qty": i + 1}]).name for i in range(n)]
 
 	def test_pages_cover_every_row_once_newest_first(self):
+		own = frappe.db.count("Sanvidhi POS Transaction", {"status": "Draft"})  # carts already on the development site
 		names = self.carts(5)
 		pages, rows = walk(lambda s, n: transactions_api.search_transactions(status="Draft", start=s, page_length=n), 2)
-		self.assertEqual(pages, [2, 2, 1])
-		self.assertEqual([r.name for r in rows], list(reversed(names)))
+		total = own + 5
+		self.assertEqual(pages, [2] * (total // 2) + [1] * (total % 2))
+		self.assertEqual([r.name for r in rows][:5], list(reversed(names)))
+		self.assertEqual(len({r.name for r in rows}), total)
 
 	def test_empty_result_and_page_past_the_end(self):
 		self.carts(2)

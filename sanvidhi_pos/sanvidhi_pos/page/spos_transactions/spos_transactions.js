@@ -145,6 +145,25 @@ class SposTransactions {
 		}
 		this.page.remove_inner_button(__("Record refund"));
 		this.page.remove_inner_button(__("Record payment"));
+		this.page.remove_inner_button(__("Return to cart"));
+		this.page.remove_inner_button(__("Cancel checkout"));
+		if (data.can_release) {
+			const release = (label, question, method, done) => this.page.add_inner_button(label, () => frappe.confirm(question, async () => {
+				try {
+					await S.call(method, { transaction: name }, { freeze: true });
+					frappe.show_alert({ message: done, indicator: "green" });
+				} catch (e) {
+					/* shown by frappe */
+				}
+				this.show(name);
+			}));
+			if (!t.is_return) {
+				release(__("Return to cart"), __("Return {0} to the cart? Its draft invoices are removed and the items are kept in Held Carts.", [S.esc(name)]),
+					"checkout.back_to_cart", __("Returned to the cart."));
+			}
+			release(__("Cancel checkout"), __("Cancel {0}? Its draft invoices are removed. This cannot be undone.", [S.esc(name)]),
+				"checkout.cancel_transaction", __("Checkout cancelled."));
+		}
 		if (data.can_record_payment) {
 			this.page.add_inner_button(t.is_return ? __("Record refund") : __("Record payment"), async () => {
 				const ok = await S.counter.payment_dialog({

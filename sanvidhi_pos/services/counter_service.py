@@ -123,17 +123,27 @@ def session_for_payment(txn, user: str | None = None) -> str | None:
 	if txn.terminal:
 		mine = open_sessions(txn.terminal, user)
 		if mine:
-			return mine[0]
+			return _hold_open(mine[0])
 		if is_manager(user):
 			on_terminal = open_sessions(txn.terminal)
 			if len(on_terminal) == 1:
-				return on_terminal[0]
+				return _hold_open(on_terminal[0])
 	mine_anywhere = open_sessions(cashier=user)
-	return mine_anywhere[0] if len(mine_anywhere) == 1 else None
+	return _hold_open(mine_anywhere[0]) if len(mine_anywhere) == 1 else None
 
 
-def require_checkout_session(txn) -> str | None:
-	"""Called before a sale is prepared or confirmed. Returns the session to record on the transaction."""
+def _hold_open(session: str) -> str:
+	"""Keep the session open until the caller commits: `close_session` waits on the same row, so a payment
+	or a confirmed checkout is either in its figures or refused, never added to a drawer being closed."""
+	if frappe.db.get_value(SESSION, session, "status", for_update=True) != "Open":
+		raise InvalidStateError(_("Counter session {0} has just been closed. Reload the page and try again.").format(session))
+	return session
+
+
+def require_checkout_session(txn, hold: bool = False) -> str | None:
+	"""Called before a sale is prepared or confirmed. Returns the session to record on the transaction.
+	`hold` (confirm only): keep it open until the caller commits. Preparing talks to the business sites for
+	a while, so it does not hold the drawer; confirming checks the session again."""
 	if txn.is_return:
 		return txn.counter_session
 	required = terminal_requires_session(txn.terminal, txn.pos_profile)
@@ -142,14 +152,18 @@ def require_checkout_session(txn) -> str | None:
 	session = active_session(txn.terminal) if txn.terminal else None
 	if required and not session:
 		raise InvalidStateError(_("Open POS counter {0} (opening cash) before checking out.").format(txn.terminal))
-	return session
+	return _hold_open(session) if session and hold else session
 
 
 def _get_session(name: str, *, for_update=False):
+	if for_update and name:
+		# Lock first, read afterwards. Under REPEATABLE READ every plain read sees the data as of the first
+		# one in the database transaction; reading before waiting for the lock would miss the payments
+		# recorded while waiting. Nothing has been written yet, so the commit only ends the old snapshot.
+		commit()
+		frappe.db.get_value(SESSION, name, "name", for_update=True)
 	if not name or not frappe.db.exists(SESSION, name):
 		raise SanvidhiPOSError(_("Counter session {0} does not exist.").format(name or ""))
-	if for_update:
-		frappe.db.get_value(SESSION, name, "name", for_update=True)
 	return frappe.get_doc(SESSION, name)
 
 
@@ -224,7 +238,8 @@ def compute(session_name: str) -> dict:
 		entry["net_cash"] = flt(entry["cash_sales"] - entry["cash_refunds"], 2)
 		businesses.append(entry)
 
-	blocking = frappe.get_all(TXN, filters={"counter_session": session_name, "status": ["in", BLOCKING_STATUSES]}, pluck="name")
+	blocking = frappe.get_all(TXN, filters={"counter_session": session_name, "status": ["in", BLOCKING_STATUSES]},
+		fields=["name", "status", "last_error"], order_by="creation asc")
 	return {
 		"opening_cash": flt(s.opening_cash, 2),
 		"cash_sales": flt(cash_sales, 2),
@@ -238,7 +253,8 @@ def compute(session_name: str) -> dict:
 		"sale_count": len(sales_with_cash),
 		"cash_by_business": businesses,
 		"uncounted": uncounted,
-		"blocking_transactions": blocking,
+		"blocking_transactions": [b.name for b in blocking],
+		"blocking_checkouts": blocking,
 		"currency": s.currency,
 	}
 
@@ -355,9 +371,11 @@ def record_movement(session: str, movement_type: str, amount, reason: str, refer
 	return move
 
 
-def close_session(session: str, denominations, closing_notes: str | None = None, counted_cash=None) -> "frappe.model.document.Document":
+def close_session(session: str, denominations, closing_notes: str | None = None, counted_cash=None,
+	expected_cash=None) -> "frappe.model.document.Document":
 	"""Close a drawer. `denominations`: the notes and coins counted now; their total is the actual cash.
-	Expected cash comes only from the session's ledger (`compute`); nothing is adjusted to hide a variance."""
+	Expected cash comes only from the session's ledger (`compute`); nothing is adjusted to hide a variance.
+	`expected_cash`, if sent, is the figure the cashier saw: it is only compared, never used."""
 	require_roles(SELL_ROLES)
 	doc = _get_session(session, for_update=True)
 	require_session_access(doc, write=True)
@@ -367,6 +385,9 @@ def close_session(session: str, denominations, closing_notes: str | None = None,
 	figures = compute(doc.name)
 	if figures["blocking_transactions"]:
 		raise InvalidStateError(_("Finish or cancel these checkouts before closing the counter: {0}").format(", ".join(figures["blocking_transactions"])))
+	if expected_cash not in (None, "") and abs(_amount(expected_cash, allow_negative=True) - figures["expected_cash"]) >= 0.005:
+		raise InvalidStateError(_("The expected cash is now {0}, not {1}: cash was recorded on this counter while it was being counted. Check the figures and close again.").format(
+			figures["expected_cash"], flt(expected_cash, 2)))
 
 	variance = flt(counted - figures["expected_cash"], 2)
 	notes = clean_text(closing_notes, 2000) or None
@@ -430,6 +451,7 @@ def session_view(name: str) -> dict:
 		"post_close_adjustments": flt(doc.post_close_adjustments),
 		"uncounted": figures["uncounted"],
 		"blocking_transactions": [],
+		"blocking_checkouts": [],
 		"currency": doc.currency,
 	}
 	P = frappe.qb.DocType(PAYMENT)

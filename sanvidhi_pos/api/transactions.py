@@ -12,6 +12,7 @@ from sanvidhi_pos.services.receipt_service import get_receipt as _receipt
 from sanvidhi_pos.utils.permissions import (
 	AUDITOR,
 	MANAGE_ROLES,
+	SELL_ROLES,
 	VIEW_ROLES,
 	has_any_role,
 	require_roles,
@@ -70,6 +71,18 @@ def _can_record_payment(txn) -> bool:
 	return True
 
 
+def _can_release(txn) -> bool:
+	"""A checkout left under review (Pending) that this user may send back to the cart or cancel."""
+	if txn.status != "Pending" or not has_any_role(SELL_ROLES):
+		return False
+	try:
+		require_transaction_access(txn, write=True)
+	except frappe.PermissionError:
+		frappe.clear_messages()
+		return False
+	return True
+
+
 @frappe.whitelist(methods=["GET"])
 def get_transaction(transaction: str) -> dict:
 	txn = _txn(transaction)
@@ -87,6 +100,7 @@ def get_transaction(transaction: str) -> dict:
 		"can_retry": has_any_role(MANAGE_ROLES) and txn.status in ("Partially Completed", "Failed"),
 		"can_return": has_any_role(MANAGE_ROLES) and not txn.is_return and txn.status in ("Completed", "Partially Completed"),
 		"can_record_payment": _can_record_payment(txn),
+		"can_release": _can_release(txn),
 	}
 	if has_any_role(MANAGE_ROLES | {AUDITOR}):
 		data["log"] = frappe.get_all("Sanvidhi Operation Log", filters={"transaction_ref": txn.name},

@@ -3,9 +3,12 @@
 
 """Cash counter sessions: opening float, cash in/out, cash sales and refunds, closing and variance."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.utils import flt
 
+from sanvidhi_pos.api.transactions import get_transaction
 from sanvidhi_pos.services import checkout_service, counter_service, payment_service, retry_service, return_service
 from sanvidhi_pos.services.cart_service import save_cart
 from sanvidhi_pos.tests.utils import ASFSL, AUDITOR, CASHIER, MANAGER, NOBODY, OTHER_CASHIER, PROFILE, SAI, SanvidhiTestCase
@@ -311,6 +314,123 @@ class TestClosing(CounterTestCase):
 		self.assertEqual((reviewed.review_status, reviewed.reviewed_by), ("Reviewed", MANAGER))
 
 
+class TestReconciliation(CounterTestCase):
+	"""Opening ₹2,871, then each way the drawer can end the day."""
+
+	OPENING = 2871
+
+	def sell(self, payments, item="SEED-001", qty=10):
+		"""SEED-001 x10 = 1,180 with tax; FERT-001 x20 = 5,900."""
+		txn, status = self.sale(lines=[{"site_connection": ASFSL, "item_code": item, "qty": qty}])
+		self.assertEqual(status["status"], "Completed")
+		self.pay(txn.name, [{"mode_of_payment": mode, "amount": amount} for mode, amount in payments])
+		return txn
+
+	def close(self, session, actual, expected, result, note=None):
+		frappe.set_user(CASHIER)
+		doc = counter_service.close_session(session.name, counted(actual), note, expected_cash=expected)
+		stored = frappe.get_doc(SESSION, session.name)
+		self.assertEqual((stored.status, stored.docstatus), ("Closed", 1))
+		self.assertEqual((flt(stored.opening_cash), flt(stored.expected_cash), flt(stored.counted_cash), flt(stored.variance)),
+			(self.OPENING, expected, actual, actual - expected))
+		self.assertEqual(stored.variance_status, result)
+		self.assertEqual(sum(flt(r.denomination) * r.quantity for r in stored.closing_denominations), actual)
+		return doc
+
+	def test_1_no_sales(self):
+		self.close(self.open(cash=self.OPENING), 2871, 2871, "Cash Matched")
+
+	def test_2_cash_sales(self):
+		s = self.open(cash=self.OPENING)
+		self.sell([(CASH, 1000), (UPI, 180)])
+		self.close(s, 3871, 3871, "Cash Matched")
+
+	def test_3_cash_out(self):
+		s = self.open(cash=self.OPENING)
+		self.sell([(CASH, 1000), (UPI, 180)])
+		frappe.set_user(MANAGER)  # above the cashier's cash-out limit
+		counter_service.record_movement(s.name, "Cash Out", 500, "Cash removed for bank deposit")
+		self.close(s, 3371, 3371, "Cash Matched")
+
+	def test_4_digital_payments_are_not_cash(self):
+		s = self.open(cash=self.OPENING)
+		self.sell([(CASH, 1000), (UPI, 180)])
+		self.sell([(UPI, 5000)], item="FERT-001", qty=20)
+		self.assertEqual(self.close(s, 3871, 3871, "Cash Matched").non_cash_total, 5180)
+
+	def test_5_cash_refund(self):
+		s = self.open(cash=self.OPENING)
+		sale = self.sell([(CASH, 1000), (UPI, 180)])
+		frappe.set_user(MANAGER)
+		ret = return_service.create_return(sale.name, [{"original_item": sale.items[0].name, "qty": 2}])  # 236
+		preview = checkout_service.prepare(ret.name)
+		checkout_service.confirm(ret.name, preview["preview_hash"])
+		self.pay(ret.name, [{"mode_of_payment": CASH, "amount": 200}, {"mode_of_payment": UPI, "amount": 36}])
+		self.close(s, 3671, 3671, "Cash Matched")
+
+	def test_6_excess_and_7_short_need_a_note(self):
+		for terminal, actual, result in ((T1, 2971, "Cash Excess"), (T2, 2771, "Cash Short")):
+			with self.subTest(result=result):
+				s = self.open(terminal=terminal, cash=self.OPENING)
+				for note in (None, "   "):
+					with self.assertRaises(SanvidhiPOSError):
+						counter_service.close_session(s.name, counted(actual), note)
+				self.assertEqual(frappe.db.get_value(SESSION, s.name, "status"), "Open")
+				doc = self.close(s, actual, 2871, result, "Checked twice")
+				self.assertEqual(doc.closing_notes, "Checked twice")
+				self.assertFalse(frappe.db.exists(MOVEMENT, {"counter_session": s.name}))  # nothing added to balance it
+
+	def test_8_pending_checkout_blocks_until_resolved(self):
+		s = self.open(cash=self.OPENING)
+		self.asfsl.fail("frappe.client.insert", "error417")
+		txn = save_cart(PROFILE, [{"site_connection": ASFSL, "item_code": "SEED-001", "qty": 1}], terminal=T1)
+		self.assertFalse(checkout_service.prepare(txn.name)["ready"])
+		blocking = counter_service.session_view(s.name)["summary"]["blocking_checkouts"]
+		self.assertEqual([(b["name"], b["status"]) for b in blocking], [(txn.name, "Pending")])
+		self.assertTrue(blocking[0]["last_error"])
+		with self.assertRaises(InvalidStateError):
+			counter_service.close_session(s.name, counted(2871))
+		self.assertEqual(self.txn(txn.name).status, "Pending")  # closing never resolves it by itself
+		self.assertTrue(get_transaction(txn.name)["can_release"])
+
+		checkout_service.back_to_cart(txn.name)
+		self.assertFalse(get_transaction(txn.name)["can_release"])
+		self.close(s, 2871, 2871, "Cash Matched")
+
+	def test_only_the_owner_or_a_manager_can_release_a_checkout(self):
+		self.open(cash=self.OPENING)
+		txn = save_cart(PROFILE, [{"site_connection": ASFSL, "item_code": "SEED-001", "qty": 1}], terminal=T1)
+		checkout_service.prepare(txn.name)
+		for user, allowed in ((CASHIER, True), (MANAGER, True), (AUDITOR, False)):
+			frappe.set_user(user)
+			with self.subTest(user=user):
+				self.assertEqual(get_transaction(txn.name)["can_release"], allowed)
+
+	def test_close_refused_when_expected_cash_changed_while_counting(self):
+		s = self.open(cash=self.OPENING)
+		seen = self.fig(s.name)["expected_cash"]
+		counter_service.record_movement(s.name, "Cash In", 100, "Float replenishment")
+		with self.assertRaises(InvalidStateError):
+			counter_service.close_session(s.name, counted(2871), "Short 100", expected_cash=seen)
+		self.close(s, 2971, 2971, "Cash Matched")
+
+	def test_empty_drawer_is_recorded_as_short(self):
+		s = self.open(cash=self.OPENING)
+		self.close(s, 0, 2871, "Cash Short", "Cash handed to the manager")
+
+	def test_closed_drawer_takes_no_payment_or_checkout(self):
+		"""The session was read as open, then closed by someone else before the payment was saved."""
+		s = self.open(cash=self.OPENING)
+		txn = self.sell([(CASH, 1180)])
+		pending = save_cart(PROFILE, [{"site_connection": ASFSL, "item_code": "SEED-001", "qty": 1}], terminal=T1)
+		self.close(s, 4051, 4051, "Cash Matched")
+		with patch.object(counter_service, "open_sessions", return_value=[s.name]):
+			with self.assertRaises(InvalidStateError):
+				counter_service.session_for_payment(self.txn(txn.name))
+			with self.assertRaises(InvalidStateError):
+				counter_service.require_checkout_session(self.txn(pending.name), hold=True)
+
+
 class TestCounterPermissions(CounterTestCase):
 	def test_role_permissions(self):
 		s = self.open()
@@ -369,7 +489,8 @@ class TestMultipleCounters(CounterTestCase):
 		self.assertEqual(self.fig(s2.name)["expected_cash"], 300)
 
 		frappe.set_user(MANAGER)
-		self.assertEqual({a["name"] for a in counter_service.overview()["active"]}, {s1.name, s2.name})
+		active = counter_service.overview()["active"]  # a development site may have its own open counters
+		self.assertEqual({a["name"] for a in active if a["terminal"] in (T1, T2)}, {s1.name, s2.name})
 		frappe.set_user(OTHER_CASHIER)
 		ov = counter_service.overview()
 		self.assertEqual([a["name"] for a in ov["active"]], [s2.name])

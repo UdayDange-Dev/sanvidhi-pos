@@ -73,7 +73,7 @@ overlap or skip a row.
 | Endpoint | Method | Roles | Purpose |
 |---|---|---|---|
 | `search_transactions(query?, status?, from_date?, to_date?, is_return?, start=0, page_length=50)` | GET | VIEW | Paged `{rows, has_more}`. Cashiers see their own; managers and auditors all. |
-| `get_transaction(transaction)` | GET | VIEW + access | Details, batches, payments, `can_retry`, `can_return`; audit log for managers/auditors. |
+| `get_transaction(transaction)` | GET | VIEW + access | Details, batches, payments, `can_retry`, `can_return`, `can_release` (a Pending checkout this user may return to the cart or cancel); audit log for managers/auditors. |
 | `get_receipt(transaction)` | GET | VIEW + access | Consolidated receipt data. |
 | `retry_failed(transaction)` | POST | MANAGE | Retry only the non-submitted batches (reconciling first). |
 | `recovery_queue(section?, start=0, page_length=50)` | GET | MANAGE + Auditor | Without `section`: `can_retry` and the first page of both lists: `batches` (Failed / Submitting) and `transactions` (Partially Completed / Failed / Processing), each with `<list>_more` and `<list>_total`. With `section` = `batches` or `transactions`: that list's page as `{rows, has_more, total}`. |

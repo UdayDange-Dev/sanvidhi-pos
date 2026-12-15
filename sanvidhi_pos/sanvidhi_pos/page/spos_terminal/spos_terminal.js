@@ -824,6 +824,22 @@ class SposTerminal {
 			return;
 		}
 		const d = new frappe.ui.Dialog({ title: __("Review checkout · {0}", [txn]), size: "extra-large", fields: [{ fieldtype: "HTML", fieldname: "body" }] });
+		// A review must end in a decision: closing the dialog any other way returns to the cart. A checkout left
+		// under review cannot be edited and keeps the counter from being closed.
+		let left = false;
+		let confirming = false;
+		const to_cart = async () => {
+			left = true;
+			try {
+				await S.call("checkout.back_to_cart", { transaction: txn }, { freeze: true });
+			} catch (e) {
+				/* shown */
+			}
+			await this.restore(txn, true);
+		};
+		d.onhide = () => {
+			if (!left && !confirming) to_cart();
+		};
 		const body = preview.sites
 			.map((s) => {
 				const items = s.items.map((i) => `<tr><td>${S.esc(i.item_name)}<div class="spos-muted">${S.esc(i.item_code)}</div></td>
@@ -855,6 +871,7 @@ class SposTerminal {
 		d.fields_dict.body.$wrapper.on("click", ".spos-fix-link", (e) => {
 			const site = $(e.currentTarget).attr("data-site");
 			this.load_customer_sites().then(() => this.map_customer(site, () => {
+				left = true;
 				d.hide();
 				this.open_preview(txn, true);
 			}));
@@ -864,30 +881,27 @@ class SposTerminal {
 		if (preview.ready) {
 			d.set_primary_action(__("Confirm and create invoices"), async () => {
 				d.get_primary_btn().prop("disabled", true);
+				confirming = true;
 				try {
 					const status = await S.call("checkout.confirm_checkout", { transaction: txn, preview_hash: preview.preview_hash, request_id });
+					left = true;
 					d.hide();
 					this.after_confirm(txn, status);
 				} catch (e) {
+					confirming = false;
 					d.get_primary_btn().prop("disabled", false);
+					if (!d.display) to_cart(); // closed while confirming, and the confirmation was refused
 				}
 			});
 		} else {
 			d.set_primary_action(__("Review again"), () => {
+				left = true;
 				d.hide();
 				this.open_preview(txn, true);
 			});
 		}
 		d.set_secondary_action_label(__("Back to cart"));
-		d.set_secondary_action(async () => {
-			d.hide();
-			try {
-				await S.call("checkout.back_to_cart", { transaction: txn }, { freeze: true });
-			} catch (e) {
-				/* shown */
-			}
-			await this.restore(txn, true);
-		});
+		d.set_secondary_action(() => d.hide()); // onhide returns to the cart
 		d.show();
 	}
 

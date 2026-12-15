@@ -9,6 +9,8 @@ runs it the moment it receives the first request's call) and check that the seco
 that no business site ends up with a duplicate invoice or a stray draft.
 """
 
+from unittest.mock import patch
+
 import frappe
 from frappe.utils import add_to_date, now_datetime
 
@@ -123,17 +125,28 @@ class TestCheckoutConcurrency(SanvidhiTestCase):
 			self.assertTrue(is_guarded(txn.name))
 		self.assertFalse(is_guarded(txn.name))
 
+	def expire_previews(self, name):
+		"""Run the expiry job for this test's checkout only: the development site may hold real ones under review."""
+		get_all = frappe.get_all
+
+		def only_mine(doctype, *args, **kwargs):
+			rows = get_all(doctype, *args, **kwargs)
+			return [r for r in rows if r == name] if doctype == TXN and kwargs.get("pluck") == "name" else rows
+
+		with patch.object(frappe, "get_all", only_mine):
+			retry_service.expire_stale_previews()
+
 	def test_preview_expiry_skips_a_transaction_in_use(self):
 		txn = self.mixed_cart()
 		checkout_service.prepare(txn.name)
 		frappe.db.set_value(TXN, txn.name, "prepared_on", add_to_date(now_datetime(), hours=-2), update_modified=False)
 
 		with transaction_guard(txn.name):  # e.g. the cashier is confirming right now
-			retry_service.expire_stale_previews()
+			self.expire_previews(txn.name)
 		self.assertEqual(frappe.db.get_value(TXN, txn.name, "status"), "Pending")
 		self.assertEqual(self.drafts(), (1, 1))
 
-		retry_service.expire_stale_previews()  # free again: the stale preview is expired normally
+		self.expire_previews(txn.name)  # free again: the stale preview is expired normally
 		self.assertEqual(frappe.db.get_value(TXN, txn.name, "status"), "Draft")
 		self.assertEqual(self.drafts(), (0, 0))
 
@@ -153,7 +166,7 @@ class TestCheckoutConcurrency(SanvidhiTestCase):
 
 		frappe.get_all = get_all_then_confirm
 		self.addCleanup(setattr, frappe, "get_all", original)
-		retry_service.expire_stale_previews()
+		self.expire_previews(txn.name)
 		self.assertEqual(frappe.db.get_value(TXN, txn.name, "status"), "Pending")
 		self.assertEqual(self.drafts(), (1, 1))
 		self.assertEqual(checkout_service.confirm(txn.name, preview["preview_hash"], request_id="late")["status"], "Completed")

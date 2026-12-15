@@ -63,9 +63,11 @@ def record_cash_movement(counter_session: str, movement_type: str, amount, reaso
 
 
 @frappe.whitelist(methods=["POST"])
-def close_counter(counter_session: str, denominations=None, closing_notes: str | None = None, counted_cash=None) -> dict:
-	"""`denominations`: the closing count. The server calculates the counted cash and the variance."""
-	counter_service.close_session(counter_session, denominations, closing_notes, counted_cash)
+def close_counter(counter_session: str, denominations=None, closing_notes: str | None = None, counted_cash=None,
+	expected_cash=None) -> dict:
+	"""`denominations`: the closing count. The server calculates the counted cash and the variance.
+	`expected_cash`, if sent, is what the cashier was shown; closing is refused if it has changed since."""
+	counter_service.close_session(counter_session, denominations, closing_notes, counted_cash, expected_cash)
 	return counter_service.session_view(counter_session)
 
 

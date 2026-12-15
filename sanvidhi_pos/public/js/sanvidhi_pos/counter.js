@@ -57,7 +57,8 @@
 			<div class="spos-count-error spos-error-text"></div></div>`);
 
 		const parse = (text) => (/^\d{1,6}$/.test(String(text).trim()) ? parseInt(String(text).trim(), 10) : null);
-		const state = { valid: true, total: 0 };
+		// counted: at least one note or coin was entered. Until then 0 means "not counted yet", not an empty drawer.
+		const state = { valid: true, total: 0, counted: false };
 		const refresh = () => {
 			let total = 0;
 			let bad = [];
@@ -75,6 +76,7 @@
 			});
 			state.valid = !bad.length;
 			state.total = flt(total, 2);
+			state.counted = rows.some((r) => r.quantity > 0);
 			$wrapper.find(".spos-count-total-value").html(m(state.total, currency));
 			$wrapper.find(".spos-count-error").text(bad.length ? __("Enter whole numbers only (0 or more) for: {0}", [bad.join(", ")]) : "");
 			on_change && on_change(state);
@@ -136,13 +138,23 @@
 			<div class="spos-note">${__("Non-cash payments (UPI, card, bank…) on this counter: {0}. They are not drawer cash.", [m(sum.non_cash_total, cur)])}</div>`;
 	}
 
+	// Checkouts that keep the counter open, each a link to its transaction, where it can be finished or cancelled.
+	function blocking_html(sum) {
+		const rows = sum.blocking_checkouts || (sum.blocking_transactions || []).map((name) => ({ name }));
+		if (!rows.length) return "";
+		return `<div><b>${__("The counter cannot be closed while a checkout is in progress.")}</b></div>
+			${rows.map((b) => `<div><a href="#" data-txn="${esc(b.name)}" style="text-decoration:underline">${esc(b.name)}</a>${b.status ? ` · ${esc(__(b.status))}` : ""}${b.last_error ? ` · ${esc(b.last_error)}` : ""}</div>`).join("")}
+			<div>${__("Open it to return it to the cart or cancel it. A checkout that is Processing finishes by itself.")}</div>`;
+	}
+
 	function session_html(v) {
 		const s = v.session;
 		const sum = v.summary;
 		const cur = sum.currency || s.currency;
 		const warn = [];
 		(sum.uncounted || []).forEach((u) => warn.push(__("{0} {1} on {2} ({3}) is not counted.", [m(u.amount, cur), u.is_return ? __("refund") : __("cash"), esc(u.transaction), esc(__(u.status))])));
-		if ((sum.blocking_transactions || []).length) warn.push(__("Checkouts still in progress: {0}. Finish or cancel them before closing.", [sum.blocking_transactions.map(esc).join(", ")]));
+		const blocking = blocking_html(sum);
+		if (blocking) warn.push(blocking);
 		const moves = (v.movements || []).length
 			? `<div class="spos-table-wrap"><table class="spos-table spos-table-fixed spos-min-560"><colgroup><col style="width:16%"><col style="width:16%"><col style="width:14%"><col><col style="width:18%"></colgroup>
 				<thead><tr><th>${__("When")}</th><th>${__("Type")}</th><th class="text-right">${__("Amount")}</th><th>${__("Reason / Reference")}</th><th>${__("By")}</th></tr></thead><tbody>
@@ -281,19 +293,32 @@
 			${row(__("Cash Refunds"), "− " + m(sum.cash_refunds, currency))}
 			${flt(sum.adjustments) ? row(__("Manager Adjustments"), m(sum.adjustments, currency)) : ""}
 			${row(__("Expected Cash"), `<b>${m(sum.expected_cash, currency)}</b>`, "is-total")}
-			${row(__("Actual Counted Cash"), `<b>${counted === null ? "—" : m(counted, currency)}</b>`, "is-total")}
+			${row(__("Actual Counted Cash"), counted === null ? `<span class="spos-muted">${__("Not counted yet")}</span>` : `<b>${m(counted, currency)}</b>`, "is-total")}
 			${row(__("Difference"), variance === null ? "—" : variance_html(variance, currency), "is-total")}
 			</tbody></table></div>
 			<div class="spos-note">${__("Non-cash payments (UPI, card, bank…) of {0} are not drawer cash and are not part of the expected cash.", [m(sum.non_cash_total, currency)])}</div>`;
 	}
 
 	async function close_dialog(view) {
+		const name = view.session.name;
+		const load = () => S.get("counters.get_session", { counter_session: name });
+		let list;
+		try {
+			// The page may have been open for hours: start from the figures of this moment.
+			view = await load();
+			list = await load_denominations(view.denominations);
+		} catch (e) {
+			return null; // shown by frappe
+		}
+		if (view.session.status !== "Open") {
+			frappe.msgprint(__("Counter session {0} is already closed.", [esc(name)]));
+			return view;
+		}
 		const cur = view.summary.currency || view.session.currency;
-		const list = await load_denominations(view.denominations);
 		return new Promise((resolve) => {
 			let grid;
 			const d = new frappe.ui.Dialog({
-				title: __("Close Counter · {0}", [view.session.name]),
+				title: __("Close Counter · {0}", [name]),
 				size: "extra-large",
 				fields: [
 					{ fieldtype: "HTML", fieldname: "warn" },
@@ -304,32 +329,65 @@
 				],
 				primary_action_label: __("Close Counter"),
 				primary_action: (v) => {
-					if (!grid.state.valid) return frappe.msgprint(__("Correct the quantities first. Only whole numbers (0 or more) are accepted."));
-					const variance = flt(grid.state.total - flt(view.summary.expected_cash), 2);
-					if (Math.abs(variance) >= 0.005 && !(v.closing_notes || "").trim()) {
-						return frappe.msgprint(__("The counted cash differs from the expected cash ({0}). Add a closing note explaining the difference.", [variance_html(variance, cur)]));
+					const st = grid.state;
+					if (is_blocked()) return;
+					if (!st.valid) return frappe.msgprint(__("Correct the quantities first. Only whole numbers (0 or more) are accepted."));
+					const variance = flt(st.total - flt(view.summary.expected_cash), 2);
+					const differs = Math.abs(variance) >= 0.005;
+					if (differs && !(v.closing_notes || "").trim()) {
+						return frappe.msgprint(st.counted
+							? __("The counted cash differs from the expected cash ({0}). Add a closing note explaining the difference.", [variance_html(variance, cur)])
+							: __("The drawer has not been counted yet. Enter how many of each note and coin it holds. If it really is empty, say why in Closing Notes."));
 					}
-					frappe.confirm(__("Close the counter with counted cash {0}?", [m(grid.state.total, cur)]), async () => {
+					const ask = st.counted
+						? __("Close the counter with counted cash {0}?", [m(st.total, cur)])
+						: __("No note or coin was entered. Close the counter as an empty drawer ({0})?", [m(0, cur)]);
+					frappe.confirm(differs ? `${ask}<br>${__("Recorded difference: {0}", [variance_html(variance, cur)])}` : ask, async () => {
 						try {
 							const r = await S.call("counters.close_counter", {
-								counter_session: view.session.name, denominations: grid.rows(), counted_cash: grid.state.total, closing_notes: v.closing_notes,
+								counter_session: name, denominations: grid.rows(), counted_cash: st.total, expected_cash: view.summary.expected_cash, closing_notes: v.closing_notes,
 							}, { freeze: true });
 							resolve(r);
 							d.hide();
 							frappe.show_alert({ message: __("Counter closed: {0}.", [__(r.session.variance_status)]), indicator: r.session.variance_status === "Cash Matched" ? "green" : "orange" });
 						} catch (e) {
-							/* shown by frappe */
+							recheck(); // refused (already shown): show what changed, keep the count
 						}
 					});
 				},
 			});
-			const warn = (view.summary.blocking_transactions || []).length
-				? `<div class="alert alert-warning">${__("Checkouts still in progress: {0}. Finish or cancel them before closing.", [view.summary.blocking_transactions.map(esc).join(", ")])}</div>` : "";
-			d.fields_dict.warn.$wrapper.html(`${warn}<div class="spos-note">${__("Count every note and coin now in the drawer. Do not include UPI, card or other digital payments.")}</div>`);
-			const update = (st) => {
-				d.get_primary_btn().prop("disabled", !st.valid);
-				d.fields_dict.summary.$wrapper.html(closing_summary_html(view.summary, st.valid ? st.total : null, cur));
+			const is_blocked = () => (view.summary.blocking_transactions || []).length > 0;
+			const render_warn = () => {
+				const blocking = blocking_html(view.summary);
+				d.fields_dict.warn.$wrapper.html(`${blocking
+					? `<div class="alert alert-warning">${blocking}<button type="button" class="btn btn-default btn-xs spos-recheck" style="margin-top:8px">${__("Check again")}</button></div>` : ""}
+					<div class="spos-note">${__("Count every note and coin now in the drawer. Do not include UPI, card or other digital payments.")}</div>`);
 			};
+			const update = (st) => {
+				d.get_primary_btn().prop("disabled", !st.valid || is_blocked());
+				d.fields_dict.summary.$wrapper.html(closing_summary_html(view.summary, st.valid && st.counted ? st.total : null, cur));
+			};
+			const recheck = async () => {
+				try {
+					view = await load();
+				} catch (e) {
+					return; // shown by frappe
+				}
+				if (view.session.status !== "Open") {
+					resolve(view);
+					return d.hide();
+				}
+				render_warn();
+				update(grid.state);
+			};
+			d.fields_dict.warn.$wrapper.on("click", ".spos-recheck", recheck);
+			d.fields_dict.warn.$wrapper.on("click", "[data-txn]", (e) => {
+				e.preventDefault();
+				const txn = $(e.currentTarget).attr("data-txn");
+				$(".modal.show").modal("hide"); // also the session view this dialog may have been opened from
+				frappe.set_route("spos-transactions", txn);
+			});
+			render_warn();
 			grid = count_grid(d.fields_dict.count.$wrapper, list, cur, update);
 			d.$wrapper.addClass("spos-count-dialog");
 			d.onhide = () => resolve(null);
@@ -418,6 +476,7 @@
 		const render = () => {
 			d.fields_dict.body.$wrapper.html(session_html(view));
 			d.fields_dict.body.$wrapper.find("[data-txn]").on("click", (e) => {
+				e.preventDefault();
 				d.hide();
 				frappe.set_route("spos-transactions", $(e.currentTarget).attr("data-txn"));
 			});
