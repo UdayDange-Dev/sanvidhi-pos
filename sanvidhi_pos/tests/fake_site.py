@@ -1,0 +1,438 @@
+# Copyright (c) 2026, AGRI SMART FARM SOLUTIONS LLP and contributors
+# For license information, please see license.txt
+
+"""An in-memory stand-in for remote ERPNext sites, used by the automated tests.
+
+It answers the same REST calls Sanvidhi POS makes (`/api/method/...`, `/api/resource/...`) with the
+same response shapes and status codes, including token authentication, permission errors, and the
+Sales Invoice lifecycle (draft -> submit, delete draft, `make_sales_return`). Prices and an 18% tax
+are calculated *here*, on the "site", so the tests can check that the POS only reads them back.
+
+Failures can be injected per method: an error before the call takes effect, or a timeout *after*
+it took effect (the outcome-unknown case that idempotency has to survive).
+
+No network access happens: the client's session factory and the DNS resolver are both replaced.
+"""
+
+import copy
+import json
+import re
+from contextlib import contextmanager
+from urllib.parse import unquote, urlsplit
+
+import requests
+
+from sanvidhi_pos.integrations import erpnext_site_client
+from sanvidhi_pos.utils import validators
+
+PUBLIC_TEST_IP = "93.184.216.34"
+TAX_RATE = 18.0
+
+
+class FakeResponse:
+	def __init__(self, status_code: int, body=None, reason: str = ""):
+		self.status_code = status_code
+		self._body = body
+		self.reason = reason or {200: "OK", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
+			417: "Expectation Failed", 500: "Internal Server Error"}.get(status_code, "")
+
+	def json(self):
+		if self._body is None:
+			raise ValueError("no JSON")
+		return self._body
+
+
+class RemoteError(Exception):
+	def __init__(self, status: int, message: str, exc_type: str = "frappe.exceptions.ValidationError"):
+		super().__init__(message)
+		self.status = status
+		self.message = message
+		self.exc_type = exc_type
+
+	def response(self):
+		return FakeResponse(self.status, {
+			"exception": f"{self.exc_type}: {self.message}",
+			"_server_messages": json.dumps([json.dumps({"message": self.message})]),
+		})
+
+
+def _match(row: dict, field: str, op: str, value) -> bool:
+	actual = row.get(field)
+	op = (op or "=").lower()
+	if op == "=":
+		return actual == value or (actual is not None and value is not None and str(actual) == str(value))
+	if op == "!=":
+		return actual != value
+	if op == "in":
+		return actual in (value or [])
+	if op == "not in":
+		return actual not in (value or [])
+	if op == "like":
+		# SQL LIKE: only % and _ are wildcards; brackets and everything else are literal.
+		regex = "".join(".*" if ch == "%" else "." if ch == "_" else re.escape(ch) for ch in str(value))
+		return re.fullmatch(regex, str(actual or ""), flags=re.IGNORECASE | re.DOTALL) is not None
+	if op == "is":
+		return bool(actual) if value == "set" else not actual
+	if op in (">", "<", ">=", "<="):
+		if actual is None:
+			return False
+		return {">": actual > value, "<": actual < value, ">=": actual >= value, "<=": actual <= value}[op]
+	raise RemoteError(417, f"Unsupported operator {op}")
+
+
+def _conditions(filters) -> list[tuple]:
+	if not filters:
+		return []
+	if isinstance(filters, str):
+		filters = json.loads(filters)
+	out = []
+	if isinstance(filters, dict):
+		for field, value in filters.items():
+			if isinstance(value, (list, tuple)):
+				out.append((field, value[0], value[1]))
+			else:
+				out.append((field, "=", value))
+	else:
+		for f in filters:
+			if len(f) == 4:
+				f = f[1:]
+			out.append((f[0], f[1], f[2]))
+	return out
+
+
+class FakeSite:
+	"""One remote ERPNext site."""
+
+	def __init__(self, host: str, *, company: str, currency: str = "INR", api_key: str = "test-key",
+		api_secret: str = "test-secret", user: str = "pos-integration@example.test"):
+		self.host = host
+		self.company = company
+		self.invoice_permissions = {"read": 1, "create": 1, "submit": 1, "delete": 1}
+		self.currency = currency
+		self.api_key = api_key
+		self.api_secret = api_secret
+		self.user = user
+		self.warehouse = f"Stores - {company.split()[0][:5].upper()}"
+		self.price_list = "Standard Selling"
+		self.down = False
+		self.denied_doctypes: set[str] = set()
+		self.failures: dict[str, list[str]] = {}  # method -> queue of failure modes
+		self.calls: list[tuple[str, str]] = []
+		self.invoice_seq = 0
+		self.customer_seq = 0
+		self.tables: dict[str, list[dict]] = {
+			"Company": [{"name": company, "default_currency": currency}],
+			"Warehouse": [{"name": self.warehouse, "company": company, "is_group": 0, "disabled": 0}],
+			"Price List": [{"name": self.price_list, "currency": currency, "selling": 1, "enabled": 1}],
+			"Item": [],
+			"Item Price": [],
+			"Bin": [],
+			"Item Barcode": [],
+			"UOM Conversion Detail": [],
+			"Customer": [],
+			"Sales Invoice": [],
+			"Mode of Payment": [
+				{"name": "Cash", "type": "Cash", "enabled": 1, "accounts": [{"company": company, "default_account": "Cash - AST"}]},
+				{"name": "UPI", "type": "Bank", "enabled": 1, "accounts": [{"company": "Other Company", "default_account": "Bank - OTHER"}]},
+			],
+			"Account": [self._account(*a) for a in (
+				("Cash - AST", "Cash"), ("UPI Clearing - AST", "Bank"), ("HDFC - AST", "Bank"), ("USD Bank - AST", "Bank", {"account_currency": "USD"}),
+				("Bank Accounts - AST", "Bank", {"is_group": 1}), ("Old Bank - AST", "Bank", {"disabled": 1}),
+				("Bank - OTHER", "Bank", {"company": "Other Company"}), ("Sales - AST", "Income Account"))],
+		}
+
+	def _account(self, name: str, account_type: str, extra: dict | None = None) -> dict:
+		return {"name": name, "account_type": account_type, "company": self.company, "is_group": 0, "disabled": 0,
+			"account_currency": self.currency, **(extra or {})}
+
+	# ------------------------------------------------------------------ test data helpers
+
+	def add_item(self, code: str, rate: float | None, stock: float = 0, *, name: str | None = None, group: str = "Products",
+		uom: str = "Nos", barcode: str | None = None, is_stock_item: int = 1, extra_uoms: dict | None = None, disabled: int = 0):
+		self.tables["Item"].append({"name": code, "item_name": name or code.title(), "item_group": group, "stock_uom": uom,
+			"description": f"<p>{name or code}</p>", "image": f"/files/{code}.png", "is_stock_item": is_stock_item,
+			"disabled": disabled, "is_sales_item": 1, "has_variants": 0})
+		if rate is not None:
+			self.set_price(code, rate)
+		self.tables["Bin"].append({"item_code": code, "warehouse": self.warehouse, "actual_qty": float(stock)})
+		if barcode:
+			self.tables["Item Barcode"].append({"parent": code, "barcode": barcode})
+		for extra_uom, factor in (extra_uoms or {}).items():
+			self.tables["UOM Conversion Detail"].append({"parent": code, "uom": extra_uom, "conversion_factor": factor})
+
+	def set_price(self, code: str, rate: float):
+		self.tables["Item Price"] = [p for p in self.tables["Item Price"] if p["item_code"] != code]
+		self.tables["Item Price"].append({"item_code": code, "price_list": self.price_list, "selling": 1, "customer": None,
+			"price_list_rate": float(rate), "currency": self.currency, "uom": None, "valid_from": None, "valid_upto": None})
+
+	def set_stock(self, code: str, qty: float):
+		for b in self.tables["Bin"]:
+			if b["item_code"] == code:
+				b["actual_qty"] = float(qty)
+
+	def stock(self, code: str) -> float:
+		return next((b["actual_qty"] for b in self.tables["Bin"] if b["item_code"] == code), 0.0)
+
+	def add_customer(self, name: str, customer_name: str | None = None, **extra):
+		self.tables["Customer"].append({"name": name, "customer_name": customer_name or name, "disabled": 0,
+			"mobile_no": extra.get("mobile_no"), "email_id": extra.get("email_id")})
+
+	def fail(self, method: str, *modes: str):
+		"""Queue failures for a method: 'error500', 'error417', 'timeout' (before effect),
+		'timeout_after' (after effect: outcome unknown), 'down' (connection refused)."""
+		self.failures.setdefault(method, []).extend(modes)
+
+	def invoices(self, docstatus: int | None = None, is_return: int | None = None) -> list[dict]:
+		rows = self.tables["Sales Invoice"]
+		if docstatus is not None:
+			rows = [r for r in rows if r["docstatus"] == docstatus]
+		if is_return is not None:
+			rows = [r for r in rows if int(r.get("is_return") or 0) == is_return]
+		return rows
+
+	# ------------------------------------------------------------------ transport
+
+	def handle(self, method: str, url: str, params, data, headers):
+		if self.down:
+			raise requests.exceptions.ConnectionError("connection refused")
+		if headers.get("Authorization") != f"token {self.api_key}:{self.api_secret}":
+			return FakeResponse(401, {"exc_type": "AuthenticationError", "message": "Invalid credentials"})
+
+		path = urlsplit(url).path
+		body = json.loads(data) if data else {}
+		if path.startswith("/api/method/"):
+			name = path[len("/api/method/"):]
+		elif path.startswith("/api/resource/"):
+			name = "resource:" + method
+		else:
+			return FakeResponse(404, {"message": "Not found"})
+		self.calls.append((name, method))
+
+		mode = self.failures.get(name, []).pop(0) if self.failures.get(name) else None
+		if mode == "down":
+			raise requests.exceptions.ConnectionError("connection refused")
+		if mode == "timeout":
+			raise requests.exceptions.ReadTimeout("read timed out")
+		if mode == "error500":
+			return FakeResponse(500, {"exception": "Internal error"})
+		if mode == "error417":
+			return RemoteError(417, "Injected validation failure").response()
+
+		try:
+			if name.startswith("resource:"):
+				parts = path[len("/api/resource/"):].split("/", 1)
+				result = self._get_doc(unquote(parts[0]), unquote(parts[1]))
+				response = FakeResponse(200, {"data": result})
+			else:
+				result = self._method(name, body)
+				response = FakeResponse(200, {"message": result})
+		except RemoteError as e:
+			return e.response()
+
+		if mode == "timeout_after":
+			raise requests.exceptions.ReadTimeout("read timed out after the change was applied")
+		return response
+
+	# ------------------------------------------------------------------ API
+
+	def _method(self, name: str, body: dict):
+		if name == "frappe.auth.get_logged_user":
+			return self.user
+		if name == "frappe.utils.change_log.get_versions":
+			return {"frappe": {"version": "16.65.0"}, "erpnext": {"version": "16.63.0"}}
+		if name == "frappe.client.get_list":
+			return self._get_list(body)
+		if name == "frappe.client.get_doc_permissions":
+			return {"permissions": dict(self.invoice_permissions)}
+		if name == "frappe.client.insert":
+			return self._insert(body["doc"])
+		if name == "frappe.client.submit":
+			return self._submit(body["doc"])
+		if name == "frappe.client.delete":
+			return self._delete(body["doctype"], body["name"])
+		if name == "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return":
+			return self._make_sales_return(body["source_name"])
+		raise RemoteError(404, f"Method {name} not found", "frappe.exceptions.DoesNotExistError")
+
+	def _check_read(self, doctype):
+		if doctype in self.denied_doctypes:
+			raise RemoteError(403, f"No permission for {doctype}", "frappe.exceptions.PermissionError")
+		if doctype not in self.tables:
+			raise RemoteError(404, f"DocType {doctype} not found", "frappe.exceptions.DoesNotExistError")
+
+	def _get_list(self, body: dict) -> list[dict]:
+		doctype = body["doctype"]
+		self._check_read(doctype)
+		rows = self.tables[doctype]
+		for cond in _conditions(body.get("filters")):
+			rows = [r for r in rows if _match(r, *cond)]
+		ors = _conditions(body.get("or_filters"))
+		if ors:
+			rows = [r for r in rows if any(_match(r, *c) for c in ors)]
+		start = int(body.get("limit_start") or 0)
+		length = int(body.get("limit_page_length") or 20)
+		fields = body.get("fields") or ["name"]
+		if isinstance(fields, str):
+			fields = json.loads(fields)
+		return [{f: copy.deepcopy(r.get(f)) for f in fields} for r in rows[start:start + length]]
+
+	def _get_doc(self, doctype: str, name: str) -> dict:
+		self._check_read(doctype)
+		for r in self.tables[doctype]:
+			if r.get("name") == name:
+				return copy.deepcopy(r)
+		raise RemoteError(404, f"{doctype} {name} not found", "frappe.exceptions.DoesNotExistError")
+
+	def _insert(self, doc: dict) -> dict:
+		doctype = doc.get("doctype")
+		if doctype in self.denied_doctypes:
+			raise RemoteError(403, f"No permission to create {doctype}", "frappe.exceptions.PermissionError")
+		if doctype == "Customer":
+			self.customer_seq += 1
+			row = {"name": f"CUST-{self.customer_seq:04d}", "customer_name": doc["customer_name"], "disabled": 0,
+				"mobile_no": doc.get("mobile_no"), "email_id": doc.get("email_id")}
+			self.tables["Customer"].append(row)
+			return copy.deepcopy(row)
+		if doctype == "Sales Invoice":
+			return copy.deepcopy(self._insert_invoice(doc))
+		raise RemoteError(417, f"Insert of {doctype} not supported by the fake")
+
+	def _insert_invoice(self, doc: dict) -> dict:
+		if doc.get("company") != self.company:
+			raise RemoteError(417, f"Company {doc.get('company')} not found")
+		if not any(c["name"] == doc.get("customer") and not c["disabled"] for c in self.tables["Customer"]):
+			raise RemoteError(417, f"Could not find Customer: {doc.get('customer')}")
+		if not doc.get("is_return") and any(key in line for line in doc.get("items", []) for key in ("rate", "price_list_rate", "amount")):
+			raise AssertionError("The POS must never send rates or amounts to a business site.")
+
+		self.invoice_seq += 1
+		prefix = "ACC-SINV-RET" if doc.get("is_return") else "ACC-SINV"
+		name = f"{prefix}-{self.invoice_seq:05d}"
+		items = []
+		for idx, line in enumerate(doc.get("items") or [], start=1):
+			item = next((i for i in self.tables["Item"] if i["name"] == line["item_code"] and not i["disabled"]), None)
+			if not item:
+				raise RemoteError(417, f"Item {line['item_code']} not found")
+			if doc.get("is_return"):
+				rate = float(line["rate"]) if "rate" in line else 0.0
+			else:
+				price = next((p for p in self.tables["Item Price"] if p["item_code"] == line["item_code"]), None)
+				if not price:
+					raise RemoteError(417, f"Item Price not found for {line['item_code']}")
+				factor = self._factor(item, line.get("uom"))
+				rate = round(price["price_list_rate"] * factor * (1 - float(line.get("discount_percentage") or 0) / 100), 2)
+			qty = float(line["qty"])
+			items.append({**line, "name": f"{name}-row{idx}", "idx": idx, "item_name": item["item_name"], "rate": rate,
+				"amount": round(rate * qty, 2), "conversion_factor": self._factor(item, line.get("uom"))})
+		net = round(sum(i["amount"] for i in items), 2)
+		tax = round(net * TAX_RATE / 100, 2)
+		grand = round(net + tax, 2)
+		row = {**doc, "name": name, "docstatus": 0, "currency": self.currency, "items": items,
+			"net_total": net, "total_taxes_and_charges": tax, "grand_total": grand, "rounded_total": round(grand),
+			"outstanding_amount": round(grand), "taxes": [{"description": f"GST {TAX_RATE:g}%", "rate": TAX_RATE, "tax_amount": tax}]}
+		self.tables["Sales Invoice"].append(row)
+		return row
+
+	def _factor(self, item: dict, uom: str | None) -> float:
+		if not uom or uom == item["stock_uom"]:
+			return 1.0
+		for u in self.tables["UOM Conversion Detail"]:
+			if u["parent"] == item["name"] and u["uom"] == uom:
+				return float(u["conversion_factor"])
+		raise RemoteError(417, f"UOM {uom} not allowed for {item['name']}")
+
+	def _find_invoice(self, name: str) -> dict:
+		for r in self.tables["Sales Invoice"]:
+			if r["name"] == name:
+				return r
+		raise RemoteError(404, f"Sales Invoice {name} not found", "frappe.exceptions.DoesNotExistError")
+
+	def _submit(self, doc: dict) -> dict:
+		row = self._find_invoice(doc["name"])
+		if row["docstatus"] != 0:
+			raise RemoteError(417, "Cannot edit a submitted document", "frappe.exceptions.DocstatusTransitionError")
+		if row.get("update_stock"):
+			sign = 1 if row.get("is_return") else -1
+			stock_codes = {i["name"] for i in self.tables["Item"] if i.get("is_stock_item")}
+			stock_lines = [line for line in row["items"] if line["item_code"] in stock_codes]
+			for line in stock_lines:
+				qty = abs(float(line["qty"])) * float(line.get("conversion_factor") or 1)
+				if sign < 0 and self.stock(line["item_code"]) < qty:
+					raise RemoteError(417, f"Insufficient stock for {line['item_code']}", "erpnext.stock.stock_ledger.NegativeStockError")
+			for line in stock_lines:
+				qty = abs(float(line["qty"])) * float(line.get("conversion_factor") or 1)
+				self.set_stock(line["item_code"], self.stock(line["item_code"]) + sign * qty)
+		row["docstatus"] = 1
+		return copy.deepcopy(row)
+
+	def _delete(self, doctype: str, name: str):
+		row = self._find_invoice(name)
+		if row["docstatus"] != 0:
+			raise RemoteError(417, "Submitted documents cannot be deleted", "frappe.exceptions.LinkExistsError")
+		self.tables["Sales Invoice"].remove(row)
+		return None
+
+	def _make_sales_return(self, source_name: str) -> dict:
+		src = self._find_invoice(source_name)
+		if src["docstatus"] != 1:
+			raise RemoteError(417, "Only a submitted invoice can be returned")
+		ret = {k: copy.deepcopy(v) for k, v in src.items() if k not in ("name", "docstatus", "items", "taxes")}
+		ret.update({"doctype": "Sales Invoice", "is_return": 1, "return_against": source_name, "docstatus": 0})
+		ret["items"] = [{"item_code": i["item_code"], "qty": -abs(i["qty"]), "stock_qty": -abs(i["qty"]), "uom": i.get("uom"),
+			"warehouse": i.get("warehouse"), "rate": i["rate"], "sales_invoice_item": i["name"]} for i in src["items"]]
+		return ret
+
+
+class FakeNetwork:
+	"""Routes requests by host to fake sites. Installed as the client's session factory."""
+
+	def __init__(self):
+		self.sites: dict[str, FakeSite] = {}
+		self.requests: list[dict] = []
+
+	def add(self, site: FakeSite) -> FakeSite:
+		self.sites[site.host] = site
+		return site
+
+	def session(self):
+		return _FakeSession(self)
+
+
+class _FakeSession:
+	def __init__(self, network: FakeNetwork):
+		self.network = network
+
+	def request(self, method, url, params=None, data=None, headers=None, timeout=None, allow_redirects=True, verify=True):
+		assert allow_redirects is False, "redirects must never be followed"
+		assert verify is True, "TLS verification must stay on"
+		assert timeout, "a timeout is required"
+		host = urlsplit(url).hostname
+		self.network.requests.append({"method": method, "url": url, "headers": dict(headers or {}), "data": data})
+		site = self.network.sites.get(host)
+		if site is None:
+			raise requests.exceptions.ConnectionError(f"unknown host {host}")
+		return site.handle(method, url, params, data, headers or {})
+
+
+def fake_resolver(addresses: dict[str, str] | None = None, default: str = PUBLIC_TEST_IP):
+	"""A getaddrinfo replacement: hosts resolve to `default` unless mapped in `addresses`."""
+	addresses = addresses or {}
+
+	def resolve(host, port, *args, **kwargs):
+		ip = addresses.get(host, default)
+		family = 10 if ":" in ip else 2
+		return [(family, 1, 6, "", (ip, port))]
+
+	return resolve
+
+
+@contextmanager
+def fake_network(addresses: dict[str, str] | None = None):
+	network = FakeNetwork()
+	previous_resolver = validators._resolver
+	validators._resolver = fake_resolver(addresses)
+	try:
+		with erpnext_site_client.session_factory(network.session):
+			yield network
+	finally:
+		validators._resolver = previous_resolver

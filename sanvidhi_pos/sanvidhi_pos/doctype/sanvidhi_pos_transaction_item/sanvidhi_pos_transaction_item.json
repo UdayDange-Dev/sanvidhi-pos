@@ -1,0 +1,194 @@
+{
+ "actions": [],
+ "allow_bulk_edit": 1,
+ "allow_rename": 1,
+ "creation": "2026-12-13 23:34:30.947785",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "site_connection",
+  "item_code",
+  "item_name",
+  "qty",
+  "uom",
+  "conversion_factor",
+  "cb_i",
+  "estimated_rate",
+  "discount_percentage",
+  "remote_rate",
+  "remote_amount",
+  "sb_trace",
+  "company",
+  "warehouse",
+  "price_list",
+  "stock_qty_at_add",
+  "cb_trace",
+  "product",
+  "invoice_batch",
+  "remote_item_row",
+  "original_item",
+  "returned_qty"
+ ],
+ "fields": [
+  {
+   "fieldname": "site_connection",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Site",
+   "options": "Sanvidhi Site Connection",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Item Code",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Item Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "qty",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Qty",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "uom",
+   "fieldtype": "Data",
+   "label": "UOM",
+   "read_only": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "conversion_factor",
+   "fieldtype": "Float",
+   "label": "Conversion Factor",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_i",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "From the product cache. Not authoritative.",
+   "fieldname": "estimated_rate",
+   "fieldtype": "Currency",
+   "label": "Estimated Rate",
+   "read_only": 1
+  },
+  {
+   "fieldname": "discount_percentage",
+   "fieldtype": "Percent",
+   "label": "Discount Percentage",
+   "read_only": 1
+  },
+  {
+   "fieldname": "remote_rate",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Rate (Business Site)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "remote_amount",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Amount (Business Site)",
+   "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "sb_trace",
+   "fieldtype": "Section Break",
+   "label": "Traceability"
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Data",
+   "label": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "warehouse",
+   "fieldtype": "Data",
+   "label": "Warehouse",
+   "read_only": 1
+  },
+  {
+   "fieldname": "price_list",
+   "fieldtype": "Data",
+   "label": "Price List",
+   "read_only": 1
+  },
+  {
+   "fieldname": "stock_qty_at_add",
+   "fieldtype": "Float",
+   "label": "Stock When Added",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_trace",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "product",
+   "fieldtype": "Link",
+   "label": "Product",
+   "options": "Sanvidhi Product Cache",
+   "read_only": 1
+  },
+  {
+   "fieldname": "remote_item_row",
+   "fieldtype": "Data",
+   "label": "Remote Item Row",
+   "read_only": 1
+  },
+  {
+   "description": "For returns: the sale line being returned.",
+   "fieldname": "original_item",
+   "fieldtype": "Data",
+   "label": "Original Item",
+   "read_only": 1
+  },
+  {
+   "fieldname": "returned_qty",
+   "fieldtype": "Float",
+   "label": "Returned Qty",
+   "read_only": 1
+  },
+  {
+   "fieldname": "invoice_batch",
+   "fieldtype": "Link",
+   "label": "Invoice Batch",
+   "options": "Sanvidhi Invoice Batch",
+   "read_only": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "link_display_mode": "Search",
+ "links": [],
+ "modified": "2026-12-14 00:02:27.421557",
+ "modified_by": "Administrator",
+ "module": "Sanvidhi POS",
+ "name": "Sanvidhi POS Transaction Item",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

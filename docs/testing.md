@@ -1,0 +1,77 @@
+# Testing
+
+## Automated tests (mocked business sites)
+
+The test suite never contacts a real business site. `sanvidhi_pos/tests/fake_site.py` replaces the HTTP
+session and DNS resolver with **FakeSite**: an in-memory ERPNext that implements the API calls Sanvidhi POS
+makes (list, get, insert, submit, delete, permissions, `make_sales_return`) and behaves like ERPNext where it
+matters: it prices invoices itself from its price list, adds 18 % tax, refuses rates sent by the client,
+checks stock on submit and supports injected failures (HTTP 500/417, timeout before or after the remote
+action, site down). The fake session also asserts that every request uses TLS verification, a timeout, and no
+redirects.
+
+Fixtures (`tests/utils.py`) create two fake sites, `ASFSL-T` and `SAI-T`, with an item code that exists on both,
+non-stock and unpriced items, customers, test users for each role, and a POS profile.
+
+Enable tests on a **development** site once:
+
+```bash
+bench --site sanvidhi.localhost set-config allow_tests True
+```
+
+**Never run the tests on a site while its counter is in use.** Every test clears the site's Redis cache, which also
+removes the locks of real checkouts: they stop with "lost its hold on the transaction" and have to be repeated. Real
+sales in turn can make a test fail with "Record has changed since last read". Use a separate test site. For the same
+reason, run `bench migrate` and `bench clear-cache` only while no checkout is in progress.
+
+Run everything, or one module at a time (recommended on machines with little memory):
+
+```bash
+bench --site sanvidhi.localhost run-tests --app sanvidhi_pos
+bench --site sanvidhi.localhost run-tests --module sanvidhi_pos.tests.test_checkout
+```
+
+| Module | Tests | Covers |
+|---|---|---|
+| `test_security` | 26 | SSRF (private/reserved addresses, IP literals, smuggling patterns, DNS rebinding at request time), HTTP only for trusted hosts in dev mode, secrets encrypted at rest, never returned, only in the Authorization header, never logged, credential rotation and revocation, URL change forces re-test, role checks on every API, allowed HTTP verbs, cashier isolation and profile assignment, auditor read-only, input validators. |
+| `test_connections` | 12 | Successful test that creates nothing remotely, invalid credentials, timeout, unreachable site, wrong company/warehouse, missing read permission, missing draft-delete permission, Administrator-account warning, disabled/untested sites refused for invoicing, operation log, settings change resets status. |
+| `test_products` | 11 | Aggregation of both sites, same item code as two products, price and stock from the site, missing price not invented, search/filters/pagination, permitted sites only, barcode, resync, live refresh, an unavailable site does not break others, sync pagination. |
+| `test_cart` | 14 | Multi-site cart keeps identity, browser prices ignored, quantity merge, UOM conversion, invalid lines, discount limit, disabled site, edit only while Draft, hold/restore/discard; customer mapping per site and verified, never silently replaced, likely duplicates refused, create when absent, unmapped customer blocks that site. |
+| `test_checkout` | 20 | Single- and multi-site invoices, receipt, one and several site failures, retry of only the failed site without duplicates, timeout after submit and on draft insert reconciled, site down at prepare, duplicate confirm, preview hash, price change after confirm not submitted, stock shortage, back-to-cart/cancel delete drafts, completed transaction not cancellable, recovery of stuck processing, audit records. |
+| `test_payments` | 29 | Default methods and the Wire Transfer rename, each business paid exactly at confirmation, split payments, transaction IDs, pending and failed payments, retries and repeated confirmation record nothing twice, settling (managers only, cash after a reviewed session), posting status separate, corrections logged, refunds, account mapping validated per company with no guessed account. |
+| `test_returns` | 7 | Routing to the original site and invoice, quantity limits and duplicate prevention, original must be completed, foreign lines refused, unsubmitted site lines not returnable, returns disabled on profile, full return. |
+| `test_counter` | 34 | Opening and input validation, duplicate active session prevented, cash in and cash out, cash out needing a manager when the cashier limit is 0, cash sales counted and non-cash excluded, no double counting, unallocated cash not split between businesses, checkout refused without an open session (POS counter and profile switches), cash on a failed checkout not counted, refunds, expected closing balance and variance, notes required only on a variance, close blocked while a checkout is in progress, closed session immutable, corrections as adjustment records, role permissions, direct inserts refused, audit history, multiple POS counters and cashiers, partial-checkout recovery leaves a closed session unchanged. |
+
+| `test_denominations` | 22 | Opening count with all denominations and the spec example, zero quantities, negative/decimal/text rejected, server recalculates and refuses a mismatched browser total, unknown/disabled/duplicate denominations, configurable set (₹2000 legacy), duplicate opening refused, closing expected from the ledger, exact match, short and excess with note required and no artificial adjustment, Cash In/Out/refunds, UPI, card and failed payments excluded, payment counted once, another cashier, a user without a POS role and a cashier not assigned to the counter all blocked, manager review of the breakdown, closed count immutable, audit log. |
+
+The mobile layout of the counting dialogs (390px) is checked in a browser run, not by these tests.
+
+| `test_dashboard` | 9 | Only confirmed checkouts count as transactions, dated by confirmation (a cart from yesterday confirmed today counts today); sales dated by invoice submission with credit notes deducted; partial-checkout and recovery counts; cash variances pending review; open counters and every figure scoped to the cashier; no credentials in the response. |
+| `test_pagination` | 14 | Paging helpers clamp input; transactions, recovery queue (both sections, totals, unknown section), returnable sales and closed sessions page newest first with no overlap or gap, filters and search apply before paging, past-the-end and empty pages, cashier scope, role checks, issue filter and overview counts over every closed session. |
+| `test_concurrency` | 7 | A second prepare, a cart edit, confirm, back-to-cart, cancel or discard arriving while a prepare is talking to a business site is refused; a second confirm during submission and a second retry are refused; one draft and one invoice per site afterwards; the lock is released after success and failure; preview expiry skips a transaction in use and re-checks its state under the lock. |
+| `test_lock_heartbeat` | 9 | Against real Redis: the lock outlasts the longest remote call; it is renewed immediately before every request; an action longer than several lock lifetimes keeps it; after the lock expires and another worker takes it, no further request is sent, the successor's lock is neither renewed nor released, and the loss is logged without the token; Redis failing during renewal stops the action; expiry after the last request is logged, not raised; a failing audit log does not hide the loss; a crashed worker's lock expires and recovery replaces drafts without duplicates. |
+
+All **214 tests** pass (Frappe 16.65.0, ERPNext 16.63.0, Python 3.14).
+
+## Acceptance run against real ERPNext (development only)
+
+`dev/acceptance_loopback.py` runs the 15 acceptance steps against a real ERPNext v16 over HTTP. The development
+site is used as both the POS site and, through its own REST API, as two business sites bound to two different
+companies. It creates demo data on that site (a second company, items, stock, customers, an integration user
+with a read-only Item Price role) and refuses to run unless developer mode is on.
+
+```bash
+cd frappe-bench/sites     # with `bench start` running
+../env/bin/python ../apps/sanvidhi_pos/dev/acceptance_loopback.py sanvidhi.localhost http://sanvidhi.localhost:8005
+```
+
+It checks: both connections test successfully; products come from both sites with their own prices; a
+five-line cart from two businesses produces two submitted Sales Invoices in two companies; references and the
+consolidated receipt; a simulated failure (wrong credentials on one site) gives *Partially Completed*; retry
+completes only the failed site with no duplicate invoice; a return creates credit notes against each original
+invoice. Last run: **15/15 steps passed**.
+
+## Manual checks
+
+After UI changes, open each page as a cashier, a manager and an auditor:
+POS Home, POS Counter, POS Counter Management, Products, Customers, Transactions (and a detail view), Invoice Recovery, Returns.

@@ -1,0 +1,168 @@
+{
+ "actions": [],
+ "allow_bulk_edit": 1,
+ "allow_rename": 1,
+ "autoname": "field:profile_name",
+ "creation": "2026-12-13 23:34:29.743898",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "profile_name",
+  "enabled",
+  "default_customer",
+  "cb_rules",
+  "allow_discount",
+  "max_discount_percentage",
+  "allow_returns",
+  "require_counter_session",
+  "sb_sites",
+  "sites",
+  "sb_users",
+  "users"
+ ],
+ "fields": [
+  {
+   "fieldname": "profile_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Profile Name",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Enabled"
+  },
+  {
+   "description": "Local customer preselected on new carts. Leave empty to sell to each site's walk-in customer.",
+   "fieldname": "default_customer",
+   "fieldtype": "Link",
+   "label": "Default Customer",
+   "options": "Customer"
+  },
+  {
+   "fieldname": "cb_rules",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "allow_discount",
+   "fieldtype": "Check",
+   "label": "Allow Line Discount"
+  },
+  {
+   "depends_on": "allow_discount",
+   "fieldname": "max_discount_percentage",
+   "fieldtype": "Percent",
+   "label": "Max Discount Percentage"
+  },
+  {
+   "default": "1",
+   "fieldname": "allow_returns",
+   "fieldtype": "Check",
+   "label": "Allow Returns"
+  },
+  {
+   "fieldname": "sb_sites",
+   "fieldtype": "Section Break",
+   "label": "Business Sites"
+  },
+  {
+   "fieldname": "sites",
+   "fieldtype": "Table",
+   "label": "Sites",
+   "options": "Sanvidhi POS Profile Site",
+   "reqd": 1
+  },
+  {
+   "fieldname": "sb_users",
+   "fieldtype": "Section Break",
+   "label": "Cashiers"
+  },
+  {
+   "description": "Users allowed to sell on this profile. Managers and administrators can use every profile.",
+   "fieldname": "users",
+   "fieldtype": "Table",
+   "label": "Users",
+   "options": "Sanvidhi POS Profile User"
+  },
+  {
+   "default": "0",
+   "description": "Every checkout on this profile must use a POS counter with an open counter session.",
+   "fieldname": "require_counter_session",
+   "fieldtype": "Check",
+   "label": "Require Counter Session"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "link_display_mode": "Search",
+ "links": [],
+ "modified": "2026-12-14 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sanvidhi POS",
+ "name": "Sanvidhi POS Profile",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sanvidhi POS Administrator",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sanvidhi POS Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sanvidhi POS Cashier"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sanvidhi POS Auditor"
+  }
+ ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

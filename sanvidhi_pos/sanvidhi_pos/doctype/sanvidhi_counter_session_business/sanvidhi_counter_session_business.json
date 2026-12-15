@@ -1,0 +1,71 @@
+{
+ "actions": [],
+ "allow_bulk_edit": 1,
+ "allow_rename": 1,
+ "creation": "2026-12-14 00:40:03.149341",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "site_connection",
+  "site_name",
+  "cash_sales",
+  "cash_refunds",
+  "net_cash"
+ ],
+ "fields": [
+  {
+   "description": "Empty: cash recorded without a business allocation.",
+   "fieldname": "site_connection",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Business",
+   "options": "Sanvidhi Site Connection",
+   "read_only": 1
+  },
+  {
+   "fieldname": "site_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Site Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cash_sales",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Cash Sales",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cash_refunds",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Cash Refunds",
+   "read_only": 1
+  },
+  {
+   "fieldname": "net_cash",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Net Cash",
+   "read_only": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "link_display_mode": "Search",
+ "links": [],
+ "modified": "2026-12-14 00:40:03.149341",
+ "modified_by": "Administrator",
+ "module": "Sanvidhi POS",
+ "name": "Sanvidhi Counter Session Business",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

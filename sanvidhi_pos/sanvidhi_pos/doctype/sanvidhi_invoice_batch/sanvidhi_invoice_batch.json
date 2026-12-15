@@ -1,0 +1,300 @@
+{
+ "actions": [],
+ "allow_bulk_edit": 1,
+ "allow_rename": 1,
+ "autoname": "Prompt",
+ "creation": "2026-12-13 23:34:31.401567",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "transaction",
+  "site_connection",
+  "batch_type",
+  "status",
+  "cb_b",
+  "remote_invoice",
+  "remote_docstatus",
+  "return_against_invoice",
+  "company",
+  "remote_customer",
+  "sb_totals",
+  "currency",
+  "net_total",
+  "total_taxes",
+  "cb_tot",
+  "grand_total",
+  "rounded_total",
+  "outstanding_amount",
+  "confirmed_grand_total",
+  "taxes_json",
+  "sb_rel",
+  "idempotency_key",
+  "attempts",
+  "max_attempts",
+  "next_retry_on",
+  "cb_rel",
+  "draft_created_on",
+  "submitted_on",
+  "last_attempt_on",
+  "sb_err",
+  "error_type",
+  "last_error"
+ ],
+ "fields": [
+  {
+   "fieldname": "transaction",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Transaction",
+   "options": "Sanvidhi POS Transaction",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "site_connection",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Site",
+   "options": "Sanvidhi Site Connection",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "default": "Sale",
+   "fieldname": "batch_type",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Batch Type",
+   "options": "Sale\nReturn",
+   "read_only": 1
+  },
+  {
+   "default": "Pending",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Pending\nDraft Created\nSubmitting\nSubmitted\nFailed\nDiscarded",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_b",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "remote_invoice",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Remote Sales Invoice",
+   "read_only": 1
+  },
+  {
+   "fieldname": "remote_docstatus",
+   "fieldtype": "Int",
+   "label": "Remote Docstatus",
+   "read_only": 1
+  },
+  {
+   "fieldname": "return_against_invoice",
+   "fieldtype": "Data",
+   "label": "Return Against Invoice",
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Data",
+   "label": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "remote_customer",
+   "fieldtype": "Data",
+   "label": "Remote Customer",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_totals",
+   "fieldtype": "Section Break",
+   "label": "Totals reported by the business site"
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Data",
+   "label": "Currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "net_total",
+   "fieldtype": "Currency",
+   "label": "Net Total",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "total_taxes",
+   "fieldtype": "Currency",
+   "label": "Total Taxes and Charges",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_tot",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "grand_total",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Grand Total",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "rounded_total",
+   "fieldtype": "Currency",
+   "label": "Rounded Total",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "outstanding_amount",
+   "fieldtype": "Currency",
+   "label": "Outstanding Amount",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "confirmed_grand_total",
+   "fieldtype": "Currency",
+   "label": "Confirmed Grand Total",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "taxes_json",
+   "fieldtype": "Code",
+   "label": "Taxes",
+   "options": "JSON",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_rel",
+   "fieldtype": "Section Break",
+   "label": "Reliability"
+  },
+  {
+   "fieldname": "idempotency_key",
+   "fieldtype": "Data",
+   "label": "Idempotency Key",
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "attempts",
+   "fieldtype": "Int",
+   "label": "Attempts",
+   "read_only": 1
+  },
+  {
+   "fieldname": "max_attempts",
+   "fieldtype": "Int",
+   "label": "Max Attempts",
+   "read_only": 1
+  },
+  {
+   "fieldname": "next_retry_on",
+   "fieldtype": "Datetime",
+   "label": "Next Retry On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_rel",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "draft_created_on",
+   "fieldtype": "Datetime",
+   "label": "Draft Created On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "submitted_on",
+   "fieldtype": "Datetime",
+   "label": "Submitted On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_attempt_on",
+   "fieldtype": "Datetime",
+   "label": "Last Attempt On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_err",
+   "fieldtype": "Section Break",
+   "label": "Last Error"
+  },
+  {
+   "fieldname": "error_type",
+   "fieldtype": "Data",
+   "label": "Error Type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_error",
+   "fieldtype": "Small Text",
+   "label": "Last Error",
+   "read_only": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "link_display_mode": "Search",
+ "links": [],
+ "modified": "2026-12-14 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sanvidhi POS",
+ "name": "Sanvidhi Invoice Batch",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sanvidhi POS Administrator"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sanvidhi POS Manager"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sanvidhi POS Auditor"
+  }
+ ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

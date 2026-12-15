@@ -1,6 +1,6 @@
 {
  "charts": [],
- "content": "[{\"id\": \"spHeader01\", \"type\": \"header\", \"data\": {\"text\": \"\\u003cspan class=\\\"h4\\\"\\u003e\\u003cb\\u003eSanvidhi POS\\u003c/b\\u003e\\u003c/span\\u003e\", \"col\": 12}}, {\"id\": \"spTagline1\", \"type\": \"paragraph\", \"data\": {\"text\": \"\\u003ci\\u003eOne Checkout. Multiple Businesses. One Experience.\\u003c/i\\u003e\", \"col\": 12}}, {\"id\": \"spWelcome1\", \"type\": \"paragraph\", \"data\": {\"text\": \"Welcome to Sanvidhi POS, the unified point of sale for multiple ERPNext sites. Open POS Home to get started.\", \"col\": 12}}, {\"id\": \"spShortc01\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Home\", \"col\": 4}}]",
+ "content": "[{\"id\": \"spHeader01\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Sanvidhi POS</b></span>\", \"col\": 12}}, {\"id\": \"spTagline1\", \"type\": \"paragraph\", \"data\": {\"text\": \"<i>One Checkout. Multiple Businesses. One Experience.</i> Today's figures are on <b>POS Home</b>.\", \"col\": 12}}, {\"id\": \"spQAHead01\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h5\\\"><b>Quick Access</b></span>\", \"col\": 12}}, {\"id\": \"spQA00\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Home\", \"col\": 3}}, {\"id\": \"spQA01\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Counter\", \"col\": 3}}, {\"id\": \"spQA02\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Transactions\", \"col\": 3}}, {\"id\": \"spQA03\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Product Browser\", \"col\": 3}}, {\"id\": \"spQA04\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Customers\", \"col\": 3}}, {\"id\": \"spQA05\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Returns\", \"col\": 3}}, {\"id\": \"spQA06\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Invoice Recovery\", \"col\": 3}}, {\"id\": \"spQA07\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Counters\", \"col\": 3}}, {\"id\": \"spQA08\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Counter Sessions\", \"col\": 3}}, {\"id\": \"spQA09\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Cash Movements\", \"col\": 3}}, {\"id\": \"spWSHead01\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h5\\\"><b>Workspace</b></span>\", \"col\": 12}}, {\"id\": \"spCard00\", \"type\": \"card\", \"data\": {\"card_name\": \"Operations\", \"col\": 4}}, {\"id\": \"spCard01\", \"type\": \"card\", \"data\": {\"card_name\": \"Counter & Cash Management\", \"col\": 4}}, {\"id\": \"spCard02\", \"type\": \"card\", \"data\": {\"card_name\": \"Integrations\", \"col\": 4}}, {\"id\": \"spCard03\", \"type\": \"card\", \"data\": {\"card_name\": \"Administration\", \"col\": 4}}]",
  "creation": "2026-12-13 23:20:44.235473",
  "custom_blocks": [],
  "docstatus": 0,
@@ -12,8 +12,191 @@
  "is_hidden": 0,
  "label": "Sanvidhi POS",
  "link_type": "DocType",
- "links": [],
- "modified": "2026-12-13 23:21:11.217617",
+ "links": [
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Operations",
+   "link_count": 6,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS Counter",
+   "link_count": 0,
+   "link_to": "spos-terminal",
+   "link_type": "Page",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Transactions",
+   "link_count": 0,
+   "link_to": "spos-transactions",
+   "link_type": "Page",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Product Browser",
+   "link_count": 0,
+   "link_to": "spos-products",
+   "link_type": "Page",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Customers",
+   "link_count": 0,
+   "link_to": "spos-customers",
+   "link_type": "Page",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Returns",
+   "link_count": 0,
+   "link_to": "spos-returns",
+   "link_type": "Page",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Invoice Recovery",
+   "link_count": 0,
+   "link_to": "spos-recovery",
+   "link_type": "Page",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Counter & Cash Management",
+   "link_count": 4,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS Counters",
+   "link_count": 0,
+   "link_to": "Sanvidhi POS Terminal",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS Counter Management",
+   "link_count": 0,
+   "link_to": "spos-counters",
+   "link_type": "Page",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Counter Sessions",
+   "link_count": 0,
+   "link_to": "Sanvidhi POS Counter Session",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Cash Movements",
+   "link_count": 0,
+   "link_to": "Sanvidhi POS Cash Movement",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Integrations",
+   "link_count": 3,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "ERPNext Site Connections",
+   "link_count": 0,
+   "link_to": "Sanvidhi Site Connection",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Customer Mappings",
+   "link_count": 0,
+   "link_to": "Sanvidhi Customer Mapping",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Operation Log",
+   "link_count": 0,
+   "link_to": "Sanvidhi Operation Log",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Administration",
+   "link_count": 2,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS Profiles",
+   "link_count": 0,
+   "link_to": "Sanvidhi POS Profile",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS Settings",
+   "link_count": 0,
+   "link_to": "Sanvidhi POS Settings",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  }
+ ],
+ "modified": "2026-12-15 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS",
@@ -26,10 +209,16 @@
    "role": "System Manager"
   },
   {
-   "role": "Sales Manager"
+   "role": "Sanvidhi POS Administrator"
   },
   {
-   "role": "Sales User"
+   "role": "Sanvidhi POS Manager"
+  },
+  {
+   "role": "Sanvidhi POS Cashier"
+  },
+  {
+   "role": "Sanvidhi POS Auditor"
   }
  ],
  "sequence_id": 0.0,
@@ -40,6 +229,111 @@
    "label": "POS Home",
    "link_to": "sanvidhi-pos-home",
    "type": "Page"
+  },
+  {
+   "color": "Green",
+   "doc_view": "",
+   "label": "POS Counter",
+   "link_to": "spos-terminal",
+   "type": "Page"
+  },
+  {
+   "color": "Yellow",
+   "doc_view": "",
+   "label": "POS Counter Management",
+   "link_to": "spos-counters",
+   "type": "Page"
+  },
+  {
+   "color": "Blue",
+   "doc_view": "",
+   "label": "Transactions",
+   "link_to": "spos-transactions",
+   "type": "Page"
+  },
+  {
+   "color": "Purple",
+   "doc_view": "",
+   "label": "Returns",
+   "link_to": "spos-returns",
+   "type": "Page"
+  },
+  {
+   "color": "Orange",
+   "doc_view": "",
+   "label": "Invoice Recovery",
+   "link_to": "spos-recovery",
+   "type": "Page"
+  },
+  {
+   "color": "Cyan",
+   "doc_view": "",
+   "label": "Product Browser",
+   "link_to": "spos-products",
+   "type": "Page"
+  },
+  {
+   "color": "Pink",
+   "doc_view": "",
+   "label": "Customers",
+   "link_to": "spos-customers",
+   "type": "Page"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "ERPNext Site Connections",
+   "link_to": "Sanvidhi Site Connection",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "POS Profiles",
+   "link_to": "Sanvidhi POS Profile",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "POS Counters",
+   "link_to": "Sanvidhi POS Terminal",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "POS Settings",
+   "link_to": "Sanvidhi POS Settings",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "Customer Mappings",
+   "link_to": "Sanvidhi Customer Mapping",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "Counter Sessions",
+   "link_to": "Sanvidhi POS Counter Session",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "Cash Movements",
+   "link_to": "Sanvidhi POS Cash Movement",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "Operation Log",
+   "link_to": "Sanvidhi Operation Log",
+   "type": "DocType"
   }
  ],
  "standard": 1,

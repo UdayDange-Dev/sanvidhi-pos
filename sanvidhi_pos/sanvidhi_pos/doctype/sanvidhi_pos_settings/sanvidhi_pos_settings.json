@@ -1,0 +1,173 @@
+{
+ "actions": [],
+ "allow_bulk_edit": 1,
+ "creation": "2026-12-13 23:34:28.906036",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "sb_defaults",
+  "default_request_timeout",
+  "default_max_retry_attempts",
+  "draft_expiry_minutes",
+  "cb_defaults",
+  "product_cache_ttl_minutes",
+  "sync_page_size",
+  "sb_cash",
+  "cashier_cash_out_limit",
+  "cb_cash",
+  "variance_tolerance",
+  "sb_denominations",
+  "cash_denominations",
+  "sb_network",
+  "allow_insecure_http_for_trusted_hosts",
+  "trusted_hosts",
+  "sb_payment_methods",
+  "payment_methods"
+ ],
+ "fields": [
+  {
+   "fieldname": "sb_defaults",
+   "fieldtype": "Section Break",
+   "label": "Defaults"
+  },
+  {
+   "default": "20",
+   "fieldname": "default_request_timeout",
+   "fieldtype": "Int",
+   "label": "Default Request Timeout (seconds)"
+  },
+  {
+   "default": "3",
+   "fieldname": "default_max_retry_attempts",
+   "fieldtype": "Int",
+   "label": "Default Max Retry Attempts"
+  },
+  {
+   "default": "30",
+   "description": "Remote draft invoices of a preview older than this are discarded and the cart returns to Draft.",
+   "fieldname": "draft_expiry_minutes",
+   "fieldtype": "Int",
+   "label": "Preview Expiry (minutes)"
+  },
+  {
+   "fieldname": "cb_defaults",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "60",
+   "fieldname": "product_cache_ttl_minutes",
+   "fieldtype": "Int",
+   "label": "Product Cache Lifetime (minutes)"
+  },
+  {
+   "default": "200",
+   "fieldname": "sync_page_size",
+   "fieldtype": "Int",
+   "label": "Product Sync Page Size"
+  },
+  {
+   "fieldname": "sb_network",
+   "fieldtype": "Section Break",
+   "label": "Network Security"
+  },
+  {
+   "default": "0",
+   "description": "Honoured only while developer mode is on. Production connections always require HTTPS.",
+   "fieldname": "allow_insecure_http_for_trusted_hosts",
+   "fieldtype": "Check",
+   "label": "Allow plain HTTP for trusted hosts (development only)"
+  },
+  {
+   "description": "Hosts allowed to resolve to private or loopback addresses. Leave empty in production unless the business sites are on a private network you control.",
+   "fieldname": "trusted_hosts",
+   "fieldtype": "Table",
+   "label": "Trusted Hosts",
+   "options": "Sanvidhi Trusted Host"
+  },
+  {
+   "fieldname": "sb_cash",
+   "fieldtype": "Section Break",
+   "label": "Cash Counter"
+  },
+  {
+   "description": "Largest single Cash Out a cashier may record. Larger amounts, and any amount when this is 0, need a POS Manager.",
+   "fieldname": "cashier_cash_out_limit",
+   "fieldtype": "Currency",
+   "label": "Cashier Cash Out Limit"
+  },
+  {
+   "fieldname": "cb_cash",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Differences up to this amount are not flagged as discrepancies.",
+   "fieldname": "variance_tolerance",
+   "fieldtype": "Currency",
+   "label": "Cash Variance Tolerance"
+  },
+  {
+   "fieldname": "sb_denominations",
+   "fieldtype": "Section Break",
+   "label": "Cash Denominations"
+  },
+  {
+   "description": "Notes and coins counted when a POS counter is opened and closed. A ₹20 or ₹10 can be both a note and a coin. Disable a denomination instead of deleting it; add legacy notes such as ₹2000 only if still accepted.",
+   "fieldname": "cash_denominations",
+   "fieldtype": "Table",
+   "label": "Cash Denominations",
+   "options": "Sanvidhi Cash Denomination"
+  },
+  {
+   "fieldname": "sb_payment_methods",
+   "fieldtype": "Section Break",
+   "label": "Payment Methods"
+  },
+  {
+   "description": "Methods offered at the POS counter, in this order. Only a Mode of Payment of type Cash is drawer cash. Disable a method instead of deleting it.",
+   "fieldname": "payment_methods",
+   "fieldtype": "Table",
+   "label": "Payment Methods",
+   "options": "Sanvidhi POS Payment Method"
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "issingle": 1,
+ "link_display_mode": "Search",
+ "links": [],
+ "modified": "2026-12-15 20:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sanvidhi POS",
+ "name": "Sanvidhi POS Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "print": 1,
+   "read": 1,
+   "role": "Sanvidhi POS Administrator",
+   "write": 1
+  },
+  {
+   "print": 1,
+   "read": 1,
+   "role": "Sanvidhi POS Manager"
+  },
+  {
+   "print": 1,
+   "read": 1,
+   "role": "Sanvidhi POS Auditor"
+  }
+ ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

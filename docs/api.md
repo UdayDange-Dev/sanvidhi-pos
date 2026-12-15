@@ -1,0 +1,108 @@
+# API reference
+
+All endpoints are Frappe whitelisted methods on the POS site:
+`/api/method/sanvidhi_pos.api.<module>.<function>`. They use the caller's Frappe session (Desk, with CSRF
+token) or token auth. GET endpoints read; POST endpoints change state (Frappe rejects other methods).
+
+Every endpoint checks roles **on the server** (see [configuration.md](configuration.md#roles)) and, where
+relevant, POS profile membership and transaction ownership (a cashier can only act on their own
+transactions). No endpoint returns credentials. Errors from business sites are returned as safe messages.
+
+Role groups: **SELL** = Administrator, Manager, Cashier, System Manager · **MANAGE** = Administrator, Manager,
+System Manager · **VIEW** = SELL + Auditor.
+
+**Paged lists.** List endpoints take `start` (rows to skip) and `page_length` (clamped to a maximum, 200 unless
+noted) and return `{rows, has_more}`; fetch the next page with `start` = rows received so far. Filters and search
+apply on the server before paging, and every list has a stable order (newest first, then name), so pages never
+overlap or skip a row.
+
+## `api.pos`
+
+| Endpoint | Method | Roles | Purpose |
+|---|---|---|---|
+| `get_pos_context(pos_profile?, terminal?)` | GET | SELL | Profiles the user may use; for the chosen profile its sites, rules, item groups, held carts. |
+| `get_dashboard()` | GET | VIEW | Today's local transaction metrics, batch outcomes, site health, recent transactions and invoices (cashiers: their own). |
+| `list_sites()` | GET | VIEW | Site connections with status (no credentials). |
+
+## `api.connections`
+
+| Endpoint | Method | Roles | Purpose |
+|---|---|---|---|
+| `test_connection(site_connection)` | POST | MANAGE | Run the 9 checks; creates nothing remotely. Returns `{ok, checks:[{key,label,ok,warning,message}]}`. |
+| `sync_products(site_connection, background=1)` | POST | MANAGE | Refresh the product cache (queued by default). |
+
+## `api.products`
+
+| Endpoint | Method | Roles | Purpose |
+|---|---|---|---|
+| `search_products(pos_profile, query?, site?, item_group?, start=0, page_length=40, in_stock_only=0)` | GET | SELL + profile | Search cached products of the profile's sites. Matches name, code, barcode, description. |
+| `browse_products(query?, site?, item_group?, start=0, page_length=50, in_stock_only=0)` | GET | VIEW | Product browser across visible sites. |
+| `scan_barcode(pos_profile, barcode)` | GET | SELL + profile | Products with that barcode (may be several sites). |
+| `item_groups(pos_profile?)` | GET | VIEW | Item groups present in the cache. |
+| `refresh_items(pos_profile, lines)` | POST | SELL + profile | Re-read current price and stock from the business sites for the given lines. |
+
+## `api.customers`
+
+| Endpoint | Method | Roles | Purpose |
+|---|---|---|---|
+| `search_customers(query?, limit=20)` | GET | SELL | Local customers. |
+| `create_customer(customer_name, mobile_no?, email_id?)` | POST | SELL | Create a local customer (no remote effect). |
+| `get_customer_sites(customer, pos_profile?)` | GET | VIEW | Mapping status of the customer on each site. |
+| `search_remote_customers(site_connection, query?, pos_profile?)` | GET | SELL + site access | Search customers on a business site. |
+| `link_remote_customer(customer, site_connection, remote_customer, pos_profile?)` | POST | SELL + site access | Map to an existing remote customer (verified remotely). |
+| `create_remote_customer(customer, site_connection, pos_profile?)` | POST | SELL + site access | Create the customer on the business site (if allowed) and map it. |
+
+## `api.checkout`
+
+| Endpoint | Method | Roles | Purpose |
+|---|---|---|---|
+| `save_cart(pos_profile, items, customer?, terminal?, transaction?)` | POST | SELL + profile | Create/update the Draft transaction. `items`: `[{site_connection, item_code, qty, uom?, discount_percentage?}]`. |
+| `get_cart(transaction)` | GET | SELL + owner | The cart. |
+| `held_carts(pos_profile)` | GET | SELL + profile | The user's Draft carts. |
+| `discard_cart(transaction)` | POST | SELL + owner | Cancel a Draft. |
+| `prepare_checkout(transaction)` | POST | SELL + owner | Create/refresh remote drafts; returns the preview with `preview_hash`, `ready`, per-site totals, warnings, errors. |
+| `get_preview(transaction)` | GET | SELL + owner | The current preview. |
+| `confirm_checkout(transaction, preview_hash, request_id?, payments?)` | POST | SELL + owner | Accept the preview with its payments (each business paid exactly) and start submission. Without `payments`, the saved ones are used. Idempotent per `request_id`. |
+| `back_to_cart(transaction)` | POST | SELL + owner | Leave the preview; remote drafts are deleted. |
+| `cancel_transaction(transaction)` | POST | SELL + owner | Cancel a Draft/Pending transaction (deletes remote drafts). Submitted invoices are never cancelled. |
+| `get_status(transaction)` | GET | VIEW + access | Status of the transaction and every batch. |
+| `record_payments(transaction, payments)` | POST | SELL + owner | Replace payments: saved during the review, corrected after the sale (must add up), or refunds on a completed return. `[{mode_of_payment, amount, reference_no?, intended_site, status?}]`, `status` Recorded, Pending or Failed. |
+| `duplicate_references(transaction, payments)` | GET | SELL + owner | Transaction IDs already recorded for the same method (warning only). |
+
+## `api.transactions`
+
+| Endpoint | Method | Roles | Purpose |
+|---|---|---|---|
+| `search_transactions(query?, status?, from_date?, to_date?, is_return?, start=0, page_length=50)` | GET | VIEW | Paged `{rows, has_more}`. Cashiers see their own; managers and auditors all. |
+| `get_transaction(transaction)` | GET | VIEW + access | Details, batches, payments, `due` per business, `can_settle`, `can_retry`, `can_return`, `can_release` (a Pending checkout this user may return to the cart or cancel); audit log for managers/auditors. |
+| `settle_payment(transaction, payment, reference?, settled_on?)` | POST | MANAGE | Mark one recorded payment as settled. Cash needs a closed, reviewed session; others a reference. |
+| `get_receipt(transaction)` | GET | VIEW + access | Consolidated receipt data. |
+| `retry_failed(transaction)` | POST | MANAGE | Retry only the non-submitted batches (reconciling first). |
+| `recovery_queue(section?, start=0, page_length=50)` | GET | MANAGE + Auditor | Without `section`: `can_retry` and the first page of both lists: `batches` (Failed / Submitting) and `transactions` (Partially Completed / Failed / Processing), each with `<list>_more` and `<list>_total`. With `section` = `batches` or `transactions`: that list's page as `{rows, has_more, total}`. |
+
+## `api.returns`
+
+| Endpoint | Method | Roles | Purpose |
+|---|---|---|---|
+| `find_sales(query?, start=0, page_length=30)` | GET | MANAGE | Completed / partially completed sales, paged `{rows, has_more}` (at most 100 a page). |
+| `get_returnable(transaction)` | GET | MANAGE | Lines with sold, returned and still-returnable quantities, and their original invoice. |
+| `create_return(transaction, lines)` | POST | MANAGE | Create a return transaction (`lines: [{original_item, qty}]`); then use `prepare_checkout` / `confirm_checkout` on it. |
+
+## `api.counters`
+
+Cash drawer sessions. Full table in [cash-counter.md](cash-counter.md#api-sanvidhi_posapicounters):
+`get_terminal_session`, `payment_modes`, `cash_denominations`, `counter_overview`, `closed_sessions`, `get_session` (GET); `open_counter`,
+`record_cash_movement`, `close_counter`, `review_session` (POST). `open_counter` and `close_counter` take a
+denomination count (`denominations: [{currency_type, denomination, quantity}]`), not a typed total.
+
+## Realtime
+
+`sanvidhi_pos_transaction` — `{name, status}` is published to the cashier when a checkout finishes.
+
+## Calls made to business sites
+
+Only through `integrations/erpnext_site_client.py`, with token auth, as the integration user:
+`frappe.auth.get_logged_user`, `frappe.utils.change_log.get_versions`, `frappe.client.get_list`,
+`frappe.client.get_doc_permissions`, `frappe.client.insert`, `frappe.client.submit`, `frappe.client.delete`
+(drafts only), `erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return`, and
+`GET /api/resource/<doctype>/<name>`.

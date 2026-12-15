@@ -1,0 +1,35 @@
+{
+ "content": null,
+ "creation": "2026-12-14 00:06:26.031007",
+ "docstatus": 0,
+ "doctype": "Page",
+ "icon": "users",
+ "idx": 0,
+ "modified": "2026-12-14 00:06:26.031007",
+ "modified_by": "Administrator",
+ "module": "Sanvidhi POS",
+ "name": "spos-customers",
+ "owner": "Administrator",
+ "page_name": "spos-customers",
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Sanvidhi POS Administrator"
+  },
+  {
+   "role": "Sanvidhi POS Manager"
+  },
+  {
+   "role": "Sanvidhi POS Cashier"
+  }
+ ],
+ "script": null,
+ "shared_page": 0,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "POS Customers",
+ "type": ""
+}

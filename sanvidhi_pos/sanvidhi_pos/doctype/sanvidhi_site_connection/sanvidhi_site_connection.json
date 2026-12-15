@@ -1,0 +1,370 @@
+{
+ "actions": [],
+ "allow_bulk_edit": 1,
+ "allow_rename": 1,
+ "autoname": "field:site_code",
+ "creation": "2026-12-13 23:34:29.124430",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "site_name",
+  "site_code",
+  "enabled",
+  "cb_status",
+  "connection_status",
+  "last_connection_test",
+  "last_successful_sync",
+  "sb_endpoint",
+  "base_url",
+  "api_key",
+  "api_secret",
+  "cb_endpoint",
+  "verified_host",
+  "remote_frappe_version",
+  "credentials_rotated_on",
+  "sb_business",
+  "company",
+  "default_warehouse",
+  "selling_price_list",
+  "currency",
+  "cb_business",
+  "walk_in_customer",
+  "customer_group",
+  "territory",
+  "taxes_and_charges",
+  "update_stock",
+  "sb_payment_accounts",
+  "payment_accounts",
+  "sb_features",
+  "product_sync_enabled",
+  "customer_sync_enabled",
+  "cb_features",
+  "invoice_creation_enabled",
+  "allow_customer_creation",
+  "sb_reliability",
+  "request_timeout",
+  "max_retry_attempts",
+  "cb_reliability",
+  "enable_automatic_retry",
+  "retry_backoff_minutes",
+  "sb_test",
+  "last_test_message"
+ ],
+ "fields": [
+  {
+   "fieldname": "site_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Site Name",
+   "reqd": 1
+  },
+  {
+   "description": "Short permanent code, e.g. ASFSL. Letters, digits, hyphen and underscore.",
+   "fieldname": "site_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Site Code",
+   "reqd": 1,
+   "set_only_once": 1,
+   "unique": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Enabled"
+  },
+  {
+   "fieldname": "cb_status",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Not Tested",
+   "fieldname": "connection_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Connection Status",
+   "options": "Not Tested\nConnected\nFailed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_connection_test",
+   "fieldtype": "Datetime",
+   "label": "Last Connection Test",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_successful_sync",
+   "fieldtype": "Datetime",
+   "label": "Last Successful Sync",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_endpoint",
+   "fieldtype": "Section Break",
+   "label": "Endpoint and Credentials"
+  },
+  {
+   "description": "https://erp.example.com — scheme and host only.",
+   "fieldname": "base_url",
+   "fieldtype": "Data",
+   "label": "Base URL",
+   "reqd": 1
+  },
+  {
+   "fieldname": "api_key",
+   "fieldtype": "Password",
+   "label": "API Key",
+   "length": 140,
+   "reqd": 1
+  },
+  {
+   "fieldname": "api_secret",
+   "fieldtype": "Password",
+   "label": "API Secret",
+   "length": 140,
+   "reqd": 1
+  },
+  {
+   "fieldname": "cb_endpoint",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Host confirmed by the last successful test.",
+   "fieldname": "verified_host",
+   "fieldtype": "Data",
+   "label": "Verified Host",
+   "read_only": 1
+  },
+  {
+   "fieldname": "remote_frappe_version",
+   "fieldtype": "Data",
+   "label": "Remote Frappe Version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "credentials_rotated_on",
+   "fieldtype": "Datetime",
+   "label": "Credentials Rotated On",
+   "read_only": 1
+  },
+  {
+   "description": "Names exactly as they exist on the business site.",
+   "fieldname": "sb_business",
+   "fieldtype": "Section Break",
+   "label": "Business Defaults"
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Company",
+   "reqd": 1
+  },
+  {
+   "fieldname": "default_warehouse",
+   "fieldtype": "Data",
+   "label": "Default Warehouse",
+   "reqd": 1
+  },
+  {
+   "fieldname": "selling_price_list",
+   "fieldtype": "Data",
+   "label": "Selling Price List",
+   "reqd": 1
+  },
+  {
+   "description": "Currency of the selling price list, read during the connection test.",
+   "fieldname": "currency",
+   "fieldtype": "Data",
+   "label": "Currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_business",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Customer on the business site used when the cashier selects no customer.",
+   "fieldname": "walk_in_customer",
+   "fieldtype": "Data",
+   "label": "Walk In Customer"
+  },
+  {
+   "description": "Used only when creating a customer on the business site.",
+   "fieldname": "customer_group",
+   "fieldtype": "Data",
+   "label": "Customer Group"
+  },
+  {
+   "description": "Used only when creating a customer on the business site.",
+   "fieldname": "territory",
+   "fieldtype": "Data",
+   "label": "Territory"
+  },
+  {
+   "description": "Optional. Leave empty to let the business site apply its own defaults.",
+   "fieldname": "taxes_and_charges",
+   "fieldtype": "Data",
+   "label": "Sales Taxes and Charges Template"
+  },
+  {
+   "default": "1",
+   "description": "Invoices reduce stock in the default warehouse (counter sale without a Delivery Note).",
+   "fieldname": "update_stock",
+   "fieldtype": "Check",
+   "label": "Update Stock on Invoice"
+  },
+  {
+   "fieldname": "sb_payment_accounts",
+   "fieldtype": "Section Break",
+   "label": "Payment Accounts"
+  },
+  {
+   "description": "Where each payment method is kept in this business's books. Checked on the business site. Nothing is posted to these accounts yet.",
+   "fieldname": "payment_accounts",
+   "fieldtype": "Table",
+   "label": "Payment Accounts",
+   "options": "Sanvidhi Site Payment Account"
+  },
+  {
+   "fieldname": "sb_features",
+   "fieldtype": "Section Break",
+   "label": "Features"
+  },
+  {
+   "default": "1",
+   "fieldname": "product_sync_enabled",
+   "fieldtype": "Check",
+   "label": "Product Sync Enabled"
+  },
+  {
+   "default": "1",
+   "fieldname": "customer_sync_enabled",
+   "fieldtype": "Check",
+   "label": "Customer Lookup Enabled"
+  },
+  {
+   "fieldname": "cb_features",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "fieldname": "invoice_creation_enabled",
+   "fieldtype": "Check",
+   "label": "Invoice Creation Enabled"
+  },
+  {
+   "default": "0",
+   "fieldname": "allow_customer_creation",
+   "fieldtype": "Check",
+   "label": "Allow Creating Customers on This Site"
+  },
+  {
+   "fieldname": "sb_reliability",
+   "fieldtype": "Section Break",
+   "label": "Reliability"
+  },
+  {
+   "default": "20",
+   "fieldname": "request_timeout",
+   "fieldtype": "Int",
+   "label": "Request Timeout (seconds)"
+  },
+  {
+   "default": "3",
+   "fieldname": "max_retry_attempts",
+   "fieldtype": "Int",
+   "label": "Max Retry Attempts"
+  },
+  {
+   "fieldname": "cb_reliability",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_automatic_retry",
+   "fieldtype": "Check",
+   "label": "Enable Automatic Retry"
+  },
+  {
+   "default": "5",
+   "fieldname": "retry_backoff_minutes",
+   "fieldtype": "Int",
+   "label": "Retry Backoff Minutes"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "sb_test",
+   "fieldtype": "Section Break",
+   "label": "Last Test Result"
+  },
+  {
+   "fieldname": "last_test_message",
+   "fieldtype": "Small Text",
+   "label": "Last Test Message",
+   "read_only": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "link_display_mode": "Search",
+ "links": [],
+ "modified": "2026-12-15 20:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sanvidhi POS",
+ "name": "Sanvidhi Site Connection",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sanvidhi POS Administrator",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sanvidhi POS Manager"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sanvidhi POS Auditor"
+  }
+ ],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "search_fields": "site_name,company",
+ "show_title_field_in_link": 1,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "site_name",
+ "track_changes": 1
+}

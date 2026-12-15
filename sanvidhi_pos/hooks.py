@@ -96,7 +96,8 @@ add_to_apps_screen = [
 # ------------
 
 # before_install = "sanvidhi_pos.install.before_install"
-# after_install = "sanvidhi_pos.install.after_install"
+after_install = "sanvidhi_pos.setup.install.after_install"
+after_migrate = "sanvidhi_pos.setup.install.after_migrate"
 
 # Uninstallation
 # ------------
@@ -170,23 +171,21 @@ add_to_apps_screen = [
 # Scheduled Tasks
 # ---------------
 
-# scheduler_events = {
-# 	"all": [
-# 		"sanvidhi_pos.tasks.all"
-# 	],
-# 	"daily": [
-# 		"sanvidhi_pos.tasks.daily"
-# 	],
-# 	"hourly": [
-# 		"sanvidhi_pos.tasks.hourly"
-# 	],
-# 	"weekly": [
-# 		"sanvidhi_pos.tasks.weekly"
-# 	],
-# 	"monthly": [
-# 		"sanvidhi_pos.tasks.monthly"
-# 	],
-# }
+scheduler_events = {
+	"cron": {
+		"*/5 * * * *": [
+			"sanvidhi_pos.services.retry_service.auto_retry",
+			"sanvidhi_pos.services.retry_service.recover_stuck",
+			"sanvidhi_pos.services.retry_service.expire_stale_previews",
+		],
+	},
+	"hourly_long": [
+		"sanvidhi_pos.services.product_service.scheduled_sync",
+	],
+}
+
+# Operation logs older than 90 days are cleared by Frappe's log clean-up.
+default_log_clearing_doctypes = {"Sanvidhi Operation Log": 90}
 
 # Testing
 # -------
