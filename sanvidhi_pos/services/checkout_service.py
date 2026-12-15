@@ -9,11 +9,13 @@
 
 prepare  For each site in the cart: create a draft Sales Invoice there. The site prices it, applies
          its pricing rules, taxes and GST, and validates it. We read its figures back and check stock.
-confirm  The cashier accepts exactly the preview they saw (matched by hash), with payments equal to each
-         business's invoice; both are saved together. There are no credit sales. Duplicate clicks are
-         answered with the current state. Submission runs in a background job.
+confirm  The cashier accepts exactly the preview they saw (matched by hash), with what the customer paid. The
+         server shares it between the businesses (payment_service); what is missing must be confirmed as due,
+         for a known customer. Both are saved together. Duplicate clicks are answered with the current state.
+         Submission runs in a background job.
 process  Each batch is submitted on its own site after reconciliation (see invoice_service).
-finalize Status is derived from the batches; nothing is called successful until every batch is.
+finalize Status is derived from the batches; nothing is called successful until every batch is. Payments are
+         linked to their invoices; the share of a failed invoice waits for it and is never given to another.
 """
 
 from collections import OrderedDict
@@ -24,7 +26,7 @@ from frappe.utils import add_to_date, flt, get_datetime, now_datetime
 
 from sanvidhi_pos.integrations.erpnext_site_client import SiteClient
 from sanvidhi_pos.integrations.site_registry import get_connection, site_names_map
-from sanvidhi_pos.services import counter_service, invoice_service, payment_service
+from sanvidhi_pos.services import balance_service, counter_service, invoice_service, payment_service, posting_service
 from sanvidhi_pos.services.customer_service import resolve_remote_customer
 from sanvidhi_pos.services.product_service import live_stock
 from sanvidhi_pos.utils.audit import log_operation
@@ -107,6 +109,9 @@ def _prepare_site(txn, site: str, rows: list, kind: str) -> None:
 			batch.remote_customer = resolve_remote_customer(txn.customer, conn)
 			_check_stock(client, conn, rows)
 		else:
+			from sanvidhi_pos.services.return_service import refuse_unposted
+
+			refuse_unposted(site, original.remote_invoice, conn.site_name)
 			batch.remote_customer = original.remote_customer
 
 		invoice_service.delete_remote_drafts(client, conn, batch)
@@ -205,7 +210,7 @@ def build_preview(txn) -> dict:
 		"expires_at": expires_at,
 		"sites": sites,
 		"totals_by_currency": totals,
-		"payments": payment_service.payment_rows(txn),
+		"payments": payment_service.tenders_of(txn.payments),
 	}
 
 
@@ -213,7 +218,7 @@ def build_preview(txn) -> dict:
 
 
 @guarded
-def confirm(transaction: str, preview_hash_value: str, request_id: str | None = None, payments=None) -> dict:
+def confirm(transaction: str, preview_hash_value: str, request_id: str | None = None, payments=None, due_amount=None) -> dict:
 	txn = _lock_txn(transaction)
 	require_transaction_access(txn, write=True)
 
@@ -232,7 +237,7 @@ def confirm(transaction: str, preview_hash_value: str, request_id: str | None = 
 	if not batches or any(b.status != "Draft Created" for b in batches):
 		raise InvalidStateError(_("Every business site must have a prepared invoice before confirming."))
 	if not txn.is_return:
-		payment_service.apply_confirmed(txn, payments)
+		payment_service.apply_confirmed(txn, payments, due_amount)
 	for b in batches:
 		b.confirmed_grand_total = b.grand_total
 		b.save(ignore_permissions=True)
@@ -242,7 +247,8 @@ def confirm(transaction: str, preview_hash_value: str, request_id: str | None = 
 	txn.confirm_request_id = request_id
 	txn.flags.ignore_permissions = True
 	txn.save()
-	log_operation("Checkout Confirmed", "Info", transaction=txn.name, message=", ".join(f"{b.site_connection}={b.grand_total}" for b in batches))
+	log_operation("Checkout Confirmed", "Info", transaction=txn.name, message=", ".join(f"{b.site_connection}={b.grand_total}" for b in batches)
+		+ ("" if txn.is_return else f"; collected {txn.collected_amount}, due {txn.due_amount}"))
 	commit()
 	enqueue_processing(txn.name)
 	return status_payload(frappe.get_doc(TXN, txn.name))
@@ -299,6 +305,8 @@ def finalize(transaction: str) -> None:
 	else:
 		txn.invoice_total = None
 		txn.currency = None
+	if not txn.is_return:
+		payment_service.after_invoicing(txn)
 	txn.flags.ignore_permissions = True
 	txn.save()
 
@@ -306,8 +314,10 @@ def finalize(transaction: str) -> None:
 		from sanvidhi_pos.services.return_service import update_original_returns
 
 		update_original_returns(txn.return_against)
+		balance_service.refresh_due(txn.return_against)
 	log_operation("Checkout Finalised", "Info", transaction=txn.name, message=f"{txn.status}: {txn.invoice_references or '-'}")
 	commit()
+	posting_service.enqueue(TXN, txn.name)
 	frappe.publish_realtime("sanvidhi_pos_transaction", {"name": txn.name, "status": txn.status}, user=txn.cashier, after_commit=True)
 
 
@@ -322,6 +332,9 @@ def status_payload(txn) -> dict:
 		"invoice_total": txn.invoice_total,
 		"currency": txn.currency,
 		"last_error": txn.last_error,
+		"balances": [] if txn.is_return or not batches else balance_service.sale_balances(txn),
+		"collected_amount": txn.collected_amount,
+		"due_amount": txn.due_amount,
 		"batches": [{
 			"batch": b.name,
 			"site_connection": b.site_connection,

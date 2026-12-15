@@ -12,6 +12,9 @@ def on_doctype_update():
 	frappe.db.add_index("Sanvidhi Invoice Batch", ["status", "submitted_on"], "status_submitted_on_index")
 	# Invoice Recovery and automatic retry: batches by status, most recently changed first.
 	frappe.db.add_index("Sanvidhi Invoice Batch", ["status", "modified"], "status_modified_index")
+	# Balances: the sale and the credit notes of an invoice.
+	frappe.db.add_index("Sanvidhi Invoice Batch", ["site_connection", "remote_invoice"], "site_invoice_index")
+	frappe.db.add_index("Sanvidhi Invoice Batch", ["site_connection", "return_against_invoice"], "site_return_index")
 
 
 class SanvidhiInvoiceBatch(Document):

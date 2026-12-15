@@ -36,7 +36,16 @@
 		"Partly Settled": "blue",
 		"Not Recorded": "gray",
 		"Not Posted": "gray",
+		Posting: "blue",
 		Posted: "green",
+		"Outcome Unknown": "orange",
+		Reversed: "gray",
+		Collected: "green",
+		Unpaid: "red",
+		"Partly Paid": "orange",
+		Confirmed: "green",
+		"Recovery Required": "red",
+		Reconciled: "green",
 	};
 
 	function call(method, args, opts = {}) {
@@ -257,6 +266,8 @@
 						.map((t) => `<div><span>${esc(t.description)}</span><span>${money(t.tax_amount, b.currency)}</span></div>`)
 						.join("")}
 					<div class="spos-r-grand"><span>${__("Total ({0})", [esc(b.company)])}</span><span>${money(b.rounded_total || b.grand_total, b.currency)}</span></div>
+					${flt(r.due) && b.collected != null ? `<div><span>${__("Paid now")}</span><span>${money(b.collected, b.currency)}</span></div>
+						<div><span>${__("Still due")}</span><span>${money(b.remaining_due, b.currency)}</span></div>` : ""}
 				</div>
 			</div>`
 			)
@@ -267,10 +278,12 @@
 		const totals = Object.entries(r.totals_by_currency || {})
 			.map(([cur, amt]) => `<div class="spos-r-grand"><span>${__("Amount Payable")} (${esc(cur)})</span><span>${money(amt, cur)}</span></div>`)
 			.join("");
-		const payments = (r.payments || []).length
+		const one_currency = Object.keys(r.totals_by_currency || {}).length === 1 ? Object.keys(r.totals_by_currency)[0] : undefined;
+		const payments = (r.payments || []).length || flt(r.due)
 			? `<div class="spos-r-payments">${(r.payments || [])
-					.map((p) => `<div><span>${esc(p.mode_of_payment)}${p.reference_no ? " · " + esc(p.reference_no) : ""}</span><span>${money(p.amount)}</span></div>`)
-					.join("")}<div class="spos-r-muted">${__("Payment recorded at the counter.")}</div></div>`
+					.map((p) => `<div><span>${esc(p.mode_of_payment)}${p.reference_no ? " · " + esc(p.reference_no) : ""}</span><span>${money(p.amount, one_currency)}</span></div>`)
+					.join("")}${flt(r.due) ? `<div class="spos-r-grand"><span>${__("Remaining due")}</span><span>${money(r.due, one_currency)}</span></div>` : ""}
+					<div class="spos-r-muted">${__("Payment recorded at the counter.")}</div></div>`
 			: "";
 		return `
 		<div class="spos-receipt">
@@ -309,6 +322,30 @@
 	}
 
 	function print_receipt(r) {
+		print_html(r.transaction, receipt_html(r));
+	}
+
+	// The slip a customer gets for dues paid later.
+	function due_receipt_html(v) {
+		const t = v.doc;
+		const by_site = {};
+		v.invoices.filter((i) => flt(i.allocated)).forEach((i) => (by_site[i.site_name] = by_site[i.site_name] || []).push(i));
+		return `<div class="spos-receipt">
+			<div class="spos-r-brand"><div class="spos-r-name">Sanvidhi POS</div><div class="spos-r-tag">${__("Payment of dues")}${t.status === "Reversed" ? ` · ${__("REVERSED")}` : ""}</div></div>
+			<div class="spos-r-meta"><div><span>${__("Receipt")}</span><b>${esc(t.name)}</b></div>
+				<div><span>${__("Date")}</span><span>${datetime(t.posting_datetime)}</span></div>
+				<div><span>${__("Customer")}</span><span>${esc(t.customer_name)}</span></div>
+				<div><span>${__("Cashier")}</span><span>${esc(v.cashier_name)}</span></div></div>
+			${Object.entries(by_site).map(([site, rows]) => `<div class="spos-r-business"><b>${esc(site)}</b>
+				<table class="spos-r-table"><thead><tr><th>${__("Invoice")}</th><th class="text-right">${__("Paid")}</th><th class="text-right">${__("Still due")}</th></tr></thead>
+				<tbody>${rows.map((i) => `<tr><td>${esc(i.remote_invoice)}</td><td class="text-right">${money(i.allocated, t.currency)}</td><td class="text-right">${money(i.remaining, t.currency)}</td></tr>`).join("")}</tbody></table></div>`).join("")}
+			<div class="spos-r-summary"><div class="spos-r-grand"><span>${__("Received")}</span><span>${money(t.amount, t.currency)}</span></div>
+				<div><span>${__("Remaining due")}</span><span>${money(t.remaining_due, t.currency)}</span></div></div>
+			<div class="spos-r-payments">${v.tenders.map((p) => `<div><span>${esc(p.mode_of_payment)}${p.reference_no ? " · " + esc(p.reference_no) : ""}</span><span>${money(p.amount, t.currency)}</span></div>`).join("")}</div>
+			<div class="spos-r-notes"><p>${__("Each business credits its share to the invoices listed above.")}</p></div></div>`;
+	}
+
+	function print_html(title, html) {
 		const w = window.open("", "_blank", "noopener=no,width=420,height=700");
 		if (!w) {
 			frappe.msgprint(__("Allow pop-ups to print the receipt."));
@@ -323,8 +360,8 @@
 			.spos-r-table th{border-bottom:1px solid #ccc;font-weight:600}.spos-r-muted{color:#666;font-size:10px}
 			.spos-r-grand{font-weight:700;border-top:1px solid #ccc;padding-top:3px}.spos-r-summary{border-top:2px solid #111;margin-top:8px;padding-top:6px}
 			.spos-r-notes{border-top:1px dashed #999;margin-top:8px;font-size:10px;color:#444}.spos-r-pending{color:#a15c00;margin-top:6px}`;
-		w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(r.transaction)}</title><style>${css}</style></head>
-			<body>${receipt_html(r)}<script>window.onload=function(){window.print()}<\/script></body></html>`);
+		w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>${css}</style></head>
+			<body>${html}<script>window.onload=function(){window.print()}<\/script></body></html>`);
 		w.document.close();
 	}
 
@@ -332,6 +369,7 @@
 		const links = [
 			["sanvidhi-pos-home", __("Home")],
 			["spos-terminal", __("POS Counter")],
+			["spos-dues", __("Collect Dues")],
 			["spos-transactions", __("Transactions")],
 			["spos-recovery", __("Recovery")],
 			["spos-returns", __("Returns")],
@@ -343,6 +381,26 @@
 		links
 			.filter(([route]) => route !== current)
 			.forEach(([route, label]) => page.add_inner_button(label, () => frappe.set_route(...route.split("/")), __("Go to")));
+	}
+
+	// Create or find a customer on every business of the profile. Shows what is left to do; nothing is merged.
+	async function ensure_customer(customer, pos_profile) {
+		const rows = await call("customers.ensure_customer", { customer, pos_profile }, { freeze: true, freeze_message: __("Setting up the customer on each business…") });
+		const open = rows.filter((r) => !["linked", "created"].includes(r.state));
+		if (!open.length) {
+			frappe.show_alert({ message: __("The customer is set up on every business."), indicator: "green" });
+			return rows;
+		}
+		const LABEL = { linked: __("Linked"), created: __("Created"), choose: __("Choose"), off: __("Not allowed"), failed: __("Failed") };
+		const COLOR = { linked: "green", created: "green", choose: "orange", off: "gray", failed: "red" };
+		frappe.msgprint({
+			title: __("Customer is not ready on every business"),
+			indicator: "orange",
+			message: `${rows.map((r) => `<div class="spos-status-site"><div>${site_badge(r.site_name, r.site_connection)} <b>${esc(r.remote_customer || "")}</b>
+				${r.message ? `<div class="spos-muted">${esc(r.message)}</div>` : ""}</div><span class="indicator-pill ${COLOR[r.state]} spos-pill">${esc(LABEL[r.state])}</span></div>`).join("")}
+				<div class="spos-note">${__("Use Link next to the business to choose an existing customer. Repeating the setup only does what is missing.")}</div>`,
+		});
+		return rows;
 	}
 
 	window.spos = {
@@ -370,6 +428,9 @@
 		receipt_html,
 		show_receipt,
 		print_receipt,
+		print_html,
+		due_receipt_html,
+		ensure_customer,
 		nav_buttons,
 		ASSETS: ["/assets/sanvidhi_pos/js/sanvidhi_pos/common.js", "/assets/sanvidhi_pos/css/sanvidhi_pos.css"],
 	};

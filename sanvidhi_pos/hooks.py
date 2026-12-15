@@ -177,12 +177,17 @@ scheduler_events = {
 			"sanvidhi_pos.services.retry_service.auto_retry",
 			"sanvidhi_pos.services.retry_service.recover_stuck",
 			"sanvidhi_pos.services.retry_service.expire_stale_previews",
+			"sanvidhi_pos.services.posting_service.auto_post",
 		],
 	},
 	"hourly_long": [
 		"sanvidhi_pos.services.product_service.scheduled_sync",
 	],
 }
+
+# Checkout locks live in Redis next to the cache. "Clear cache", a migration or a test run must not remove the
+# lock of a checkout that is talking to a business site.
+persistent_cache_keys = ["sanvidhi_pos:transaction_guard:"]
 
 # Operation logs older than 90 days are cleared by Frappe's log clean-up.
 default_log_clearing_doctypes = {"Sanvidhi Operation Log": 90}

@@ -109,7 +109,7 @@ class SposTransactions {
 						S.esc(t.customer_name || __("Walk-in")),
 						`<span class="spos-refs">${S.esc(t.invoice_references || t.sites_involved || "—")}</span>`,
 						t.invoice_total != null && t.invoice_references ? S.money(t.invoice_total, t.currency) : `<span class="spos-muted">${__("est.")} ${S.money(t.estimated_total)}</span>`,
-						`${S.indicator(t.status)}<div class="spos-muted">${S.esc(__(t.payment_status || "—"))}</div>`,
+						`${S.indicator(t.status)}<div class="spos-muted">${S.esc(__(t.payment_status || "—"))}${flt(t.due_amount) ? ` · ${__("{0} due", [S.money(t.due_amount, t.currency)])}` : ""}</div>`,
 					]),
 				})
 				: S.empty_state(__("No transactions match these filters."), "list-alt")
@@ -166,13 +166,17 @@ class SposTransactions {
 		}
 		if (data.can_record_payment) {
 			this.page.add_inner_button(t.is_return ? __("Record refund") : __("Correct payments"), async () => {
-				const ok = await S.counter.payment_dialog({
-					transaction: name,
-					is_return: !!t.is_return,
-					due: data.due,
-					existing: data.payments,
-					submit: (payments) => S.call("checkout.record_payments", { transaction: name, payments }, { freeze: true }),
-				});
+				const record = (payments, due_amount) => S.call("checkout.record_payments", { transaction: name, payments, due_amount }, { freeze: true });
+				const ok = t.is_return
+					? await S.counter.refund_dialog({ transaction: name, due: data.due, existing: data.payments.filter((p) => p.status !== "Reversed"), submit: record })
+					: await S.counter.tender_dialog({
+						title: __("Correct payments · {0}", [name]), existing: data.tenders, submit_label: __("Save correction"),
+						total: data.due.reduce((a, x) => a + flt(x.amount), 0), currency: t.currency,
+						intro: data.payments.length ? `<div class="spos-note">${__("The payments recorded now are kept as Reversed; the new ones are added.")}</div>` : "",
+						check_references: { method: "checkout.duplicate_references", args: { transaction: name } },
+						quote: (payments) => S.call("checkout.preview_payment", { transaction: name, payments }),
+						submit: record,
+					});
 				if (ok) this.show(name);
 			});
 		}
@@ -206,20 +210,23 @@ class SposTransactions {
 				rows: unbatched.map((i) => [S.esc(i.item_name), S.site_badge(i.site_connection, i.site_connection), `${S.esc(i.qty)} ${S.esc(i.uom)}`, S.money(i.estimated_rate)]),
 			}) })
 			: "";
-		const payments = data.payments.length
-			? S.table({
-				cols: [{ label: __("Method") }, { label: __("Business") }, { label: __("Transaction ID") }, { label: __("Amount"), cls: "text-right" }, { label: __("Status") }],
-				min: 560,
-				rows: data.payments.map((p) => [
-					`${S.esc(p.mode_of_payment)}<div class="spos-muted">${p.is_cash ? __("Drawer cash") : __("Not drawer cash")}${p.counter_session ? " · " + S.esc(p.counter_session) : ""}</div>`,
-					p.intended_site ? S.site_badge(p.intended_site, p.intended_site) : `<span class="spos-muted">${__("Not allocated")}</span>`,
-					S.text(p.reference_no),
-					S.money(t.is_return ? -p.amount : p.amount, t.currency),
-					`${S.indicator(p.status)}<div class="spos-muted">${p.settled_on ? __("{0} · {1}", [S.esc(frappe.datetime.str_to_user(p.settled_on)), S.esc(p.settlement_reference || "")]) : __("ERPNext: {0}", [S.esc(__(p.posting_status))])}</div>
-						${data.can_settle && p.status === "Recorded" ? `<button type="button" class="btn btn-default btn-xs spos-settle" data-payment="${S.esc(p.name)}">${__("Mark as settled")}</button>` : ""}`,
+		const payments = S.counter.payments_html(data.payments, { currency: t.currency, names: Object.fromEntries((data.status.batches || []).map((b) => [b.site_connection, b.site_name])), sign: t.is_return ? -1 : 1, can_manage: data.can_manage, can_settle: data.can_settle });
+		const balances = data.status.balances || [];
+		const shares = !t.is_return && balances.length && !["Draft", "Pending", "Cancelled"].includes(t.status)
+			? S.panel({ title: __("Payment by business"), body: S.table({
+				cols: [{ label: __("Business / invoice") }, { label: __("Invoice"), cls: "text-right" }, { label: __("Collected"), cls: "text-right" },
+					{ label: __("Remaining due"), cls: "text-right" }, { label: __("Allocation") }],
+				cls: "spos-alloc",
+				rows: balances.map((b) => [
+					`${S.site_badge(b.site_name, b.site_connection)}<div class="spos-muted">${S.esc(b.invoice || __("No invoice yet"))}</div>`,
+					S.money(b.total, b.currency),
+					`${S.money(b.collected, b.currency)}${flt(b.later) ? `<div class="spos-muted">${__("{0} later", [S.money(b.later, b.currency)])}</div>` : ""}${flt(b.credited) ? `<div class="spos-muted">${__("{0} credited", [S.money(b.credited, b.currency)])}</div>` : ""}${flt(b.refunded) ? `<div class="spos-muted">${__("{0} refunded", [S.money(b.refunded, b.currency)])}</div>` : ""}`,
+					`<b>${S.money(b.remaining, b.currency)}</b>`,
+					b.allocation_status ? S.indicator(b.allocation_status) : `<span class="spos-muted">—</span>`,
 				]),
-			})
-			: `<div class="spos-muted">${__("No payment recorded.")}</div>`;
+			}) + `<div class="spos-note">${__("Remaining due as known to this POS. The business's own ERPNext is read again when dues are collected.")}</div>`,
+			tools: flt(t.due_amount) && t.customer && S.can("sell") ? `<button type="button" class="btn btn-default btn-sm spos-collect">${__("Collect dues")}</button>` : "" })
+			: "";
 		const returns = data.returns.length
 			? `<div class="spos-kv-list">${data.returns.map((r) => `<div><a href="/desk/spos-transactions/${encodeURIComponent(r.name)}">${S.esc(r.name)}</a>
 				<span>${S.indicator(r.status)} <span class="spos-muted">${S.esc(r.invoice_references || "")}</span></span></div>`).join("")}</div>`
@@ -244,16 +251,17 @@ class SposTransactions {
 				<div><span>${__("Cashier")}</span><span>${S.esc(frappe.user.full_name(t.cashier))}</span></div>
 				<div><span>${__("POS Profile")}</span><span>${S.esc(t.pos_profile)}</span></div>
 				<div><span>${__("Invoice total")}</span><b>${t.invoice_references ? S.money(t.invoice_total, t.currency) : "—"}</b></div>
-				<div><span>${__("Payment")}</span><span>${S.esc(__(t.payment_status || "—"))}</span></div>
+				${t.is_return || !t.invoice_references ? "" : `<div><span>${__("Collected at sale")}</span><span>${S.money(t.collected_amount || data.payments.filter((p) => !["Reversed", "Pending", "Failed"].includes(p.status)).reduce((a, p) => a + flt(p.amount), 0), t.currency)}</span></div>
+				<div><span>${__("Remaining due")}</span><b>${S.money(t.due_amount || 0, t.currency)}</b></div>`}
+				<div><span>${__("Payment")}</span><span>${S.indicator(t.payment_status || "Not Recorded")}</span></div>
 				${t.return_status ? `<div><span>${__("Returns")}</span><span>${S.esc(__(t.return_status))}</span></div>` : ""}
 			</div>
 			${t.last_error ? `<div class="spos-error-text" style="margin-top:8px">${S.esc(t.last_error)}</div>` : ""}`;
 		this.$detail.html(`<div class="spos-stack">
 			<div class="spos-split">
-				<div>${S.panel({ title: __("Invoices by business"), count: batches.length, body: sites_html })}${cart_html}</div>
+				<div>${shares}${S.panel({ title: __("Payments"), body: `${payments}<div class="spos-note">${__("Recorded means received at the counter. Settled means a manager verified the money. Posting to the business's ERPNext is separate.")}</div>` })}${S.panel({ title: __("Invoices by business"), count: batches.length, body: sites_html })}${cart_html}</div>
 				<div>
 					${S.panel({ title: __("Details"), body: details })}
-					${S.panel({ title: __("Payments"), body: `${payments}<div class="spos-note">${__("Recorded means received at the counter. Settled means a manager verified the money. Posting to the business's ERPNext is separate.")}</div>` })}
 					${t.is_return ? "" : S.panel({ title: __("Returns"), body: `${returns}${data.can_return ? `<div class="spos-panel-foot"><button class="btn btn-default btn-sm spos-new-return">${__("Return items")}</button></div>` : ""}` })}
 				</div>
 			</div>
@@ -262,6 +270,12 @@ class SposTransactions {
 			const p = data.payments.find((x) => x.name === $(e.currentTarget).attr("data-payment"));
 			if (await S.counter.settle_dialog(name, p, (data.due.find((x) => x.site_connection === p.intended_site) || {}).currency || t.currency)) this.show(name);
 		});
+		this.$detail.find(".spos-collect").on("click", () => frappe.set_route("spos-dues", t.customer));
+		// $detail itself stays: bind to the new content, which is replaced together with its handlers.
+		S.counter.bind_posting(this.$detail.children(), (payment) => {
+			const p = data.payments.find((x) => x.name === payment);
+			return { parenttype: S.counter.PARENT.sale, parent: name, label: `${S.esc(p.mode_of_payment)} ${S.money(p.amount, t.currency)} · ${S.esc(p.remote_invoice || p.intended_site)}` };
+		}, () => this.show(name));
 		this.$detail.find(".spos-new-return").on("click", () => frappe.set_route("spos-returns", name));
 	}
 }

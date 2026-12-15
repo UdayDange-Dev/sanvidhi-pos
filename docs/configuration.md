@@ -8,8 +8,8 @@ warehouses, price lists, taxes or credentials is in code.
 | Role | Can |
 |---|---|
 | **Sanvidhi POS Administrator** | Everything below, plus Site Connections (incl. credentials), Settings, trusted hosts. |
-| **Sanvidhi POS Manager** | Profiles, POS counters, customer mappings; retry failed checkouts; returns; sees all transactions and the audit log. |
-| **Sanvidhi POS Cashier** | Sell on the profiles they belong to: products, cart, customers, checkout, receipts, recording payments. Sees only their own transactions. |
+| **Sanvidhi POS Manager** | Profiles, POS counters, customer mappings; retry failed checkouts and payment posting; returns; corrects, reverses and settles payments; sees all transactions and the audit log. |
+| **Sanvidhi POS Cashier** | Sell on the profiles they belong to: products, cart, customers, checkout, receipts, recording payments, collecting dues. Sees only their own transactions. |
 | **Sanvidhi POS Auditor** | Read-only: dashboard, every transaction, invoice batches, audit log, recovery queue. Cannot sell, retry or change anything. |
 
 *System Manager* has Administrator rights. Every API checks roles on the server; hiding a button is never the only protection.
@@ -71,6 +71,7 @@ the cart, checkout stops and asks the cashier to link or create — or to sell a
 | Job | When | Does |
 |---|---|---|
 | `retry_service.auto_retry` | every 5 min | Retries failed invoice batches on sites with *Automatic Retry*, honouring back-off and attempt limits. |
+| `posting_service.auto_post` | every 5 min | Posts waiting payments and checks uncertain ones, only for connections with *Post Payments to ERPNext* on. |
 | `retry_service.recover_stuck` | every 5 min | Re-processes a checkout left in *Processing* (e.g. a worker crash), safely via reconciliation. |
 | `retry_service.expire_stale_previews` | every 5 min | Deletes remote drafts of unconfirmed previews; cart returns to Draft. |
 | `product_service.scheduled_sync` | hourly (long) | Refreshes stale product caches. |
@@ -81,3 +82,7 @@ The Operation Log is cleared after 90 days by Frappe's standard log clearing (ch
 
 *POS Settings → Payment Methods* lists what cashiers can choose. *ERPNext Site Connection → Actions → Set Payment
 Accounts* maps each method to an account of that business. See [payments.md](payments.md).
+
+**Post Payments to ERPNext** on a Site Connection (administrators, default **off**) creates a Payment Entry on that
+business site for every payment recorded from then on. It needs a valid account for every method. See
+[payment-allocation.md](payment-allocation.md#9-payment-entries-on-the-business-sites).

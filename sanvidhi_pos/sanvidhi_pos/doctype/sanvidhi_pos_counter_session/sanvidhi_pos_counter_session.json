@@ -23,6 +23,7 @@
   "opening_denominations",
   "sb_close",
   "cash_sales",
+  "cash_dues",
   "cash_in",
   "cash_out",
   "cash_refunds",
@@ -157,6 +158,13 @@
    "fieldname": "cash_sales",
    "fieldtype": "Currency",
    "label": "Cash Sales",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cash_dues",
+   "fieldtype": "Currency",
+   "label": "Cash From Dues",
    "options": "currency",
    "read_only": 1
   },
@@ -340,7 +348,7 @@
  "is_submittable": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-14 20:00:00.000000",
+ "modified": "2026-12-16 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS Counter Session",

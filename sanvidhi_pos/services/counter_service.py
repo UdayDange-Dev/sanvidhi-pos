@@ -10,10 +10,10 @@ This is drawer tracking at the counter, not accounting and not settlement betwee
   modes are reported but never counted as drawer cash;
 - a payment belongs to the session that was open when it was recorded (stored on the payment row),
   so it is counted once, in the drawer it physically entered;
-- a cash payment's business is only what the cashier recorded (`intended_site`); nothing is split
-  or allocated automatically.
+- which business a cash payment is for (`intended_site`) says nothing about where the notes are: all of it is in
+  this drawer until it is taken out. Amounts left due were never received and are not in any figure.
 
-    Expected closing cash = opening + cash sales + cash in - cash out - cash refunds (+ manager adjustments)
+    Expected closing cash = opening + cash sales + cash from dues + cash in - cash out - cash refunds (+ manager adjustments)
     Variance              = counted - expected
 
 Opening and counted cash are never typed as totals: the cashier counts notes and coins, and the total is
@@ -45,13 +45,14 @@ MOVEMENT = "Sanvidhi POS Cash Movement"
 TERMINAL = "Sanvidhi POS Terminal"
 TXN = "Sanvidhi POS Transaction"
 PAYMENT = "Sanvidhi POS Payment"
+DUE = "Sanvidhi Due Collection"
 
 # A sale's cash counts while its invoices exist or are being created. Cash recorded on a checkout that
 # then failed or was cancelled is reported separately (it was normally handed back) and not counted.
 COUNTED_SALE_STATUSES = ("Processing", "Completed", "Partially Completed")
 COUNTED_REFUND_STATUSES = ("Completed", "Partially Completed")
 # Payment attempts that brought no money (see payment_service).
-NOT_RECEIVED = ("Pending", "Failed")
+NOT_RECEIVED = ("Pending", "Failed", "Reversed")
 BLOCKING_STATUSES = ("Pending", "Processing")
 MAX_AMOUNT = 10**9
 
@@ -184,6 +185,25 @@ def require_session_access(session, write: bool = False) -> None:
 # ------------------------------------------------------------------------------------ figures
 
 
+def _empty_site(site: str | None) -> dict:
+	return {"site_connection": site or None, "cash_sales": 0.0, "cash_dues": 0.0, "cash_refunds": 0.0}
+
+
+def _due_payments(session_name: str) -> list[dict]:
+	"""Money received in this session for invoices sold earlier."""
+	P = frappe.qb.DocType(PAYMENT)
+	D = frappe.qb.DocType(DUE)
+	rows = (
+		frappe.qb.from_(P).join(D).on(P.parent == D.name)
+		.select(P.mode_of_payment, P.amount, P.is_cash, P.intended_site, P.reference_no, P.recorded_by, P.recorded_on,
+			D.name.as_("transaction"), D.status, D.customer_name)
+		.where(P.counter_session == session_name).where(P.parenttype == DUE).where(P.status.notin(NOT_RECEIVED)).orderby(P.recorded_on)
+	).run(as_dict=True)
+	for r in rows:
+		r.update(is_due=1, is_return=0)
+	return rows
+
+
 def compute(session_name: str) -> dict:
 	"""Live figures of a session, from its opening float, payments and movements."""
 	s = frappe.db.get_value(SESSION, session_name, ["name", "opening_cash", "currency"], as_dict=True)
@@ -200,7 +220,7 @@ def compute(session_name: str) -> dict:
 		.orderby(P.recorded_on)
 	).run(as_dict=True)
 
-	cash_sales = cash_refunds = non_cash = 0.0
+	cash_sales = cash_refunds = cash_dues = non_cash = 0.0
 	uncounted = []
 	by_site: dict[str | None, dict] = {}
 	sales_with_cash = set()
@@ -214,7 +234,7 @@ def compute(session_name: str) -> dict:
 		if not counted:
 			uncounted.append({"transaction": r.transaction, "status": r.status, "amount": amount, "is_return": r.is_return})
 			continue
-		entry = by_site.setdefault(r.intended_site or None, {"site_connection": r.intended_site or None, "cash_sales": 0.0, "cash_refunds": 0.0})
+		entry = by_site.setdefault(r.intended_site or None, _empty_site(r.intended_site))
 		if r.is_return:
 			cash_refunds += amount
 			entry["cash_refunds"] += amount
@@ -223,6 +243,13 @@ def compute(session_name: str) -> dict:
 			entry["cash_sales"] += amount
 			sales_with_cash.add(r.transaction)
 
+	for r in _due_payments(session_name):
+		if not r.is_cash:
+			non_cash += flt(r.amount)
+			continue
+		cash_dues += flt(r.amount)
+		by_site.setdefault(r.intended_site, _empty_site(r.intended_site))["cash_dues"] += flt(r.amount)
+
 	moves = frappe.get_all(MOVEMENT, filters={"counter_session": session_name, "docstatus": 1},
 		fields=["movement_type", "amount", "after_closing"])
 	cash_in = sum(flt(m.amount) for m in moves if m.movement_type == "Cash In")
@@ -230,7 +257,7 @@ def compute(session_name: str) -> dict:
 	adjustments = sum(flt(m.amount) for m in moves if m.movement_type == "Adjustment" and not m.after_closing)
 	post_close = sum(flt(m.amount) for m in moves if m.movement_type == "Adjustment" and m.after_closing)
 
-	expected = flt(flt(s.opening_cash) + cash_sales + cash_in - cash_out - cash_refunds + adjustments, 2)
+	expected = flt(flt(s.opening_cash) + cash_sales + cash_dues + cash_in - cash_out - cash_refunds + adjustments, 2)
 	names = {}
 	site_codes = [k for k in by_site if k]
 	if site_codes:
@@ -238,7 +265,7 @@ def compute(session_name: str) -> dict:
 	businesses = []
 	for code, entry in by_site.items():
 		entry["site_name"] = names.get(code, code) if code else None
-		entry["net_cash"] = flt(entry["cash_sales"] - entry["cash_refunds"], 2)
+		entry["net_cash"] = flt(entry["cash_sales"] + entry["cash_dues"] - entry["cash_refunds"], 2)
 		businesses.append(entry)
 
 	blocking = frappe.get_all(TXN, filters={"counter_session": session_name, "status": ["in", BLOCKING_STATUSES]},
@@ -246,6 +273,7 @@ def compute(session_name: str) -> dict:
 	return {
 		"opening_cash": flt(s.opening_cash, 2),
 		"cash_sales": flt(cash_sales, 2),
+		"cash_dues": flt(cash_dues, 2),
 		"cash_in": flt(cash_in, 2),
 		"cash_out": flt(cash_out, 2),
 		"cash_refunds": flt(cash_refunds, 2),
@@ -398,7 +426,7 @@ def close_session(session: str, denominations, closing_notes: str | None = None,
 		raise SanvidhiPOSError(_("The counted cash differs from the expected cash by {0}. Add a closing note explaining the difference.").format(variance))
 
 	doc.flags.from_counter_service = True
-	doc.update({k: figures[k] for k in ("cash_sales", "cash_in", "cash_out", "cash_refunds", "adjustments", "expected_cash", "non_cash_total", "sale_count")})
+	doc.update({k: figures[k] for k in ("cash_sales", "cash_dues", "cash_in", "cash_out", "cash_refunds", "adjustments", "expected_cash", "non_cash_total", "sale_count")})
 	doc.counted_cash = counted
 	doc.set("closing_denominations", rows)
 	doc.variance = variance
@@ -410,7 +438,7 @@ def close_session(session: str, denominations, closing_notes: str | None = None,
 	doc.closed_by = frappe.session.user
 	doc.status = "Closed"
 	doc.review_status = "Pending Review"
-	doc.set("cash_by_business", [{k: b[k] for k in ("site_connection", "site_name", "cash_sales", "cash_refunds", "net_cash")} for b in figures["cash_by_business"]])
+	doc.set("cash_by_business", [{k: b[k] for k in ("site_connection", "site_name", "cash_sales", "cash_dues", "cash_refunds", "net_cash")} for b in figures["cash_by_business"]])
 	doc.save(ignore_permissions=True)
 	doc.submit()
 	log_operation("Counter Closed", "Info" if not variance else "Failed", transaction=doc.name,
@@ -448,7 +476,7 @@ def session_view(name: str) -> dict:
 	live = doc.status == "Open"
 	figures = compute(doc.name)
 	summary = figures if live else {
-		**{k: flt(doc.get(k)) for k in ("opening_cash", "cash_sales", "cash_in", "cash_out", "cash_refunds", "adjustments", "expected_cash", "non_cash_total")},
+		**{k: flt(doc.get(k)) for k in ("opening_cash", "cash_sales", "cash_dues", "cash_in", "cash_out", "cash_refunds", "adjustments", "expected_cash", "non_cash_total")},
 		"sale_count": doc.sale_count,
 		"cash_by_business": [r.as_dict() for r in doc.cash_by_business],
 		"post_close_adjustments": flt(doc.post_close_adjustments),
@@ -467,6 +495,7 @@ def session_view(name: str) -> dict:
 			T.name.as_("transaction"), T.status, T.is_return, T.customer_name)
 		.where(P.counter_session == doc.name).where(P.parenttype == TXN).where(P.status.notin(NOT_RECEIVED)).orderby(P.recorded_on)
 	).run(as_dict=True)
+	payments += _due_payments(doc.name)
 	movements = frappe.get_all(MOVEMENT, filters={"counter_session": doc.name, "docstatus": 1},
 		fields=["name", "movement_type", "amount", "posting_datetime", "recorded_by", "approved_by", "reason", "reference_no", "notes", "after_closing"],
 		order_by="posting_datetime asc")
@@ -529,7 +558,7 @@ def overview() -> dict:
 
 
 CLOSED_PAGE = 30
-CLOSED_FIELDS = ("name", "terminal", "cashier", "closing_datetime", "currency", "opening_cash", "cash_sales", "cash_in",
+CLOSED_FIELDS = ("name", "terminal", "cashier", "closing_datetime", "currency", "opening_cash", "cash_sales", "cash_dues", "cash_in",
 	"cash_out", "cash_refunds", "expected_cash", "counted_cash", "variance", "adjusted_variance", "review_status")
 
 

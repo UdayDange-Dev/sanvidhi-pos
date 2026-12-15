@@ -135,6 +135,14 @@ def create_return(original: str, lines: list[dict]) -> "frappe.model.document.Do
 	return ret
 
 
+def refuse_unposted(site: str, invoice: str, site_name: str) -> None:
+	"""A credit note and a payment that is still on its way would each change the same balance."""
+	from sanvidhi_pos.services.balance_service import waiting_to_post
+
+	if waiting_to_post(site, invoice):
+		raise InvalidStateError(_("A payment of invoice {0} is not posted to {1} yet. Finish it in Invoice Recovery before returning items.").format(invoice, site_name))
+
+
 def update_original_returns(original: str) -> None:
 	"""Recompute returned quantities on the sale from returns whose credit note was submitted."""
 	returned: dict[str, float] = {}

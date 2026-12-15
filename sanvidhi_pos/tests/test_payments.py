@@ -131,18 +131,17 @@ class TestPaymentAtConfirmation(PaymentTestCase):
 		self.assertEqual(self.txn(name).status, "Pending")
 		self.assertFalse(self.asfsl.invoices(docstatus=1))  # nothing was invoiced on credit
 
-	def test_split_per_business_is_required(self):
+	def test_server_shares_the_payment(self):
+		"""What the browser says about businesses is ignored: 118 and 94 are paid in proportion."""
 		self.open()
 		name, h = self.two_businesses()
-		for bad in ([{"mode_of_payment": CASH, "amount": 212}],  # no business
-			[{"mode_of_payment": CASH, "amount": 212, "intended_site": ASFSL}],  # one pays for both
-			[{"mode_of_payment": CASH, "amount": 100, "intended_site": ASFSL}, {"mode_of_payment": CASH, "amount": 112, "intended_site": SAI}]):
-			with self.subTest(bad=bad), self.assertRaises(SanvidhiPOSError):
-				checkout_service.confirm(name, h, "r", bad)
-		status = checkout_service.confirm(name, h, "r", [{"mode_of_payment": CASH, "amount": 100, "intended_site": ASFSL},
-			{"mode_of_payment": UPI, "amount": 18, "intended_site": ASFSL}, {"mode_of_payment": CASH, "amount": 94, "intended_site": SAI}])
+		status = checkout_service.confirm(name, h, "r", [{"mode_of_payment": CASH, "amount": 194, "intended_site": ASFSL},
+			{"mode_of_payment": UPI, "amount": 18, "intended_site": ASFSL}])
 		self.assertEqual(status["status"], "Completed")
-		self.assertEqual({b["site_connection"]: b["cash_sales"] for b in self.fig(self.rows(name)[0].counter_session)["cash_by_business"]}, {ASFSL: 100, SAI: 94})
+		self.assertEqual([(r.mode_of_payment, r.intended_site, r.amount) for r in self.rows(name)],
+			[(CASH, ASFSL, 107.98), (CASH, SAI, 86.02), (UPI, ASFSL, 10.02), (UPI, SAI, 7.98)])
+		f = self.fig(self.rows(name)[0].counter_session)
+		self.assertEqual((f["cash_sales"], f["non_cash_total"]), (194, 18))
 
 	def test_transaction_id_required_for_digital_methods(self):
 		use_default_methods()

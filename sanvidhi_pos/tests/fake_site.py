@@ -5,7 +5,8 @@
 
 It answers the same REST calls Sanvidhi POS makes (`/api/method/...`, `/api/resource/...`) with the
 same response shapes and status codes, including token authentication, permission errors, and the
-Sales Invoice lifecycle (draft -> submit, delete draft, `make_sales_return`). Prices and an 18% tax
+Sales Invoice lifecycle (draft -> submit, delete draft, `make_sales_return`) and Payment Entries, which
+change the outstanding amount of their invoice when submitted, as ERPNext does. Prices and an 18% tax
 are calculated *here*, on the "site", so the tests can check that the POS only reads them back.
 
 Failures can be injected per method: an error before the call takes effect, or a timeout *after*
@@ -119,6 +120,8 @@ class FakeSite:
 		self.failures: dict[str, list[str]] = {}  # method -> queue of failure modes
 		self.calls: list[tuple[str, str]] = []
 		self.invoice_seq = 0
+		self.payment_seq = 0
+		self.today = "2026-12-15"  # posting date of the next invoice
 		self.customer_seq = 0
 		self.tables: dict[str, list[dict]] = {
 			"Company": [{"name": company, "default_currency": currency}],
@@ -131,8 +134,10 @@ class FakeSite:
 			"UOM Conversion Detail": [],
 			"Customer": [],
 			"Sales Invoice": [],
+			"Payment Entry": [],
 			"Mode of Payment": [
 				{"name": "Cash", "type": "Cash", "enabled": 1, "accounts": [{"company": company, "default_account": "Cash - AST"}]},
+				{"name": "Bank", "type": "Bank", "enabled": 1, "accounts": []},
 				{"name": "UPI", "type": "Bank", "enabled": 1, "accounts": [{"company": "Other Company", "default_account": "Bank - OTHER"}]},
 			],
 			"Account": [self._account(*a) for a in (
@@ -189,6 +194,17 @@ class FakeSite:
 		if is_return is not None:
 			rows = [r for r in rows if int(r.get("is_return") or 0) == is_return]
 		return rows
+
+	def entries(self, docstatus: int | None = 1) -> list[dict]:
+		return [e for e in self.tables["Payment Entry"] if docstatus is None or e["docstatus"] == docstatus]
+
+	def add_invoice(self, name: str, customer: str, total: float, date: str = "2026-12-01", outstanding: float | None = None, **extra) -> dict:
+		"""A submitted invoice that was made in ERPNext, not by the POS."""
+		row = {"doctype": "Sales Invoice", "name": name, "docstatus": 1, "company": self.company, "customer": customer, "currency": self.currency,
+			"party_account_currency": self.currency, "debit_to": "Debtors - AST", "posting_date": date, "is_return": 0, "grand_total": total, "rounded_total": total,
+			"outstanding_amount": total if outstanding is None else outstanding, "remarks": "", "items": [], **extra}
+		self.tables["Sales Invoice"].append(row)
+		return row
 
 	# ------------------------------------------------------------------ transport
 
@@ -269,6 +285,9 @@ class FakeSite:
 		ors = _conditions(body.get("or_filters"))
 		if ors:
 			rows = [r for r in rows if any(_match(r, *c) for c in ors)]
+		for part in reversed([p.split() for p in (body.get("order_by") or "").split(",") if p.strip()]):
+			if rows and part[0] in rows[0]:
+				rows = sorted(rows, key=lambda r: str(r.get(part[0])), reverse=part[-1] == "desc")
 		start = int(body.get("limit_start") or 0)
 		length = int(body.get("limit_page_length") or 20)
 		fields = body.get("fields") or ["name"]
@@ -295,7 +314,43 @@ class FakeSite:
 			return copy.deepcopy(row)
 		if doctype == "Sales Invoice":
 			return copy.deepcopy(self._insert_invoice(doc))
+		if doctype == "Payment Entry":
+			return copy.deepcopy(self._insert_payment(doc))
 		raise RemoteError(417, f"Insert of {doctype} not supported by the fake")
+
+	def _insert_payment(self, doc: dict) -> dict:
+		self._check_payment(doc)
+		self.payment_seq += 1
+		row = {**copy.deepcopy(doc), "name": f"ACC-PAY-{self.payment_seq:05d}", "docstatus": 0}
+		self.tables["Payment Entry"].append(row)
+		return row
+
+	def _check_payment(self, doc: dict):
+		refund = doc["payment_type"] == "Pay"
+		bank = doc["paid_from"] if refund else doc["paid_to"]
+		account = next((a for a in self.tables["Account"] if a["name"] == bank), None)
+		if doc.get("company") != self.company or not account or account["company"] != self.company:
+			raise RemoteError(417, "Account does not belong to the company")
+		if account["account_type"] == "Bank" and not (doc.get("reference_no") and doc.get("reference_date")):
+			raise RemoteError(417, "Reference No and Reference Date is mandatory for Bank transaction")
+		for ref in doc["references"]:
+			inv = self._find_invoice(ref["reference_name"])
+			if inv["docstatus"] != 1 or inv["customer"] != doc["party"]:
+				raise RemoteError(417, f"{inv['name']} is not submitted or belongs to another customer")
+			amount, left = ref["allocated_amount"], inv["outstanding_amount"]
+			if (amount < 0) != refund or abs(amount) > abs(left) + 0.001 or amount * left <= 0:
+				raise RemoteError(417, "Allocated Amount cannot be greater than outstanding amount.")
+
+	def _submit_payment(self, name: str) -> dict:
+		row = next(e for e in self.tables["Payment Entry"] if e["name"] == name)
+		if row["docstatus"] != 0:
+			raise RemoteError(417, "Cannot edit a submitted document", "frappe.exceptions.DocstatusTransitionError")
+		self._check_payment(row)
+		for ref in row["references"]:
+			inv = self._find_invoice(ref["reference_name"])
+			inv["outstanding_amount"] = round(inv["outstanding_amount"] - ref["allocated_amount"], 2)
+		row["docstatus"] = 1
+		return copy.deepcopy(row)
 
 	def _insert_invoice(self, doc: dict) -> dict:
 		if doc.get("company") != self.company:
@@ -327,7 +382,8 @@ class FakeSite:
 		net = round(sum(i["amount"] for i in items), 2)
 		tax = round(net * TAX_RATE / 100, 2)
 		grand = round(net + tax, 2)
-		row = {**doc, "name": name, "docstatus": 0, "currency": self.currency, "items": items,
+		row = {"is_return": 0, **doc, "name": name, "docstatus": 0, "currency": self.currency, "items": items, "party_account_currency": self.currency,
+			"debit_to": "Debtors - AST", "posting_date": self.today,
 			"net_total": net, "total_taxes_and_charges": tax, "grand_total": grand, "rounded_total": round(grand),
 			"outstanding_amount": round(grand), "taxes": [{"description": f"GST {TAX_RATE:g}%", "rate": TAX_RATE, "tax_amount": tax}]}
 		self.tables["Sales Invoice"].append(row)
@@ -348,6 +404,8 @@ class FakeSite:
 		raise RemoteError(404, f"Sales Invoice {name} not found", "frappe.exceptions.DoesNotExistError")
 
 	def _submit(self, doc: dict) -> dict:
+		if doc.get("doctype") == "Payment Entry":
+			return self._submit_payment(doc["name"])
 		row = self._find_invoice(doc["name"])
 		if row["docstatus"] != 0:
 			raise RemoteError(417, "Cannot edit a submitted document", "frappe.exceptions.DocstatusTransitionError")
@@ -363,6 +421,11 @@ class FakeSite:
 				qty = abs(float(line["qty"])) * float(line.get("conversion_factor") or 1)
 				self.set_stock(line["item_code"], self.stock(line["item_code"]) + sign * qty)
 		row["docstatus"] = 1
+		if row.get("is_return") and row.get("update_outstanding_for_self", 1) == 0:
+			original = self._find_invoice(row["return_against"])
+			if abs(row["outstanding_amount"]) <= original["outstanding_amount"]:  # else ERPNext keeps it on the credit note
+				original["outstanding_amount"] = round(original["outstanding_amount"] + row["outstanding_amount"], 2)
+				row["outstanding_amount"] = 0.0
 		return copy.deepcopy(row)
 
 	def _delete(self, doctype: str, name: str):

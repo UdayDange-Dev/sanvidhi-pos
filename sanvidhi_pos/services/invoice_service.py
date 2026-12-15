@@ -114,7 +114,12 @@ def create_draft_for_batch(client: SiteClient, conn, batch, txn) -> dict:
 			if not original_row:
 				raise SanvidhiPOSError(_("Returned item {0} is not linked to a line of the original invoice.").format(row.item_code))
 			lines.append({"remote_item_row": original_row, "qty": row.qty})
-		payload = remote.build_return_payload(client, conn, batch, lines, txn.name)
+		from sanvidhi_pos.services.balance_service import sale_balances
+
+		# While the sale still has a due, the credit note lowers that due instead of standing on its own.
+		original = frappe.get_doc("Sanvidhi POS Transaction", txn.return_against)
+		has_due = any(b["remaining"] > 0.005 for b in sale_balances(original) if b["site_connection"] == conn.name)
+		payload = remote.build_return_payload(client, conn, batch, lines, txn.name, reduce_original=has_due)
 		operation = "Return Draft"
 	else:
 		payload = remote.build_sale_payload(conn, batch, items, txn.name)

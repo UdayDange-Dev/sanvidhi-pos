@@ -26,6 +26,10 @@ changes, and only then creates or submits what is truly missing.
 | Retry clicked twice / retry while auto-retry runs | Row lock + status claim: only one process submits a batch. | — |
 | Two checkout actions on one transaction at once (double click on Review, two tabs, cart edit during prepare, preview expiry while confirming) | A per-transaction lock lets one run; the other is refused with "busy" (the scheduler skips it until its next run). No second draft or invoice is created. | Wait a moment and refresh. |
 | A worker crashed or stalled while holding a transaction | Its lock expires after at most 3 minutes; meanwhile the transaction answers "busy". A stalled worker that resumes finds its lock gone, stops before its next request or save, and a "Transaction Lock Lost" entry is logged. | Refresh. Prepare again or retry: drafts and invoices are found on each business site by key first, never duplicated. |
+| Payment Entry refused by a business site | Posting **Failed**; the payment stays recorded. | Fix the cause, then **Post again** in Invoice Recovery. |
+| No clear answer while creating a Payment Entry | Posting **Outcome Unknown**. | Automatic after 3 minutes: the site is searched for the payment's key first, so no second entry is made. |
+| A business is down while dues are collected | Nothing is recorded. | Try again, or a manager leaves the business out. |
+| Balances changed between showing and recording dues | Nothing is recorded. | Check the new allocation and record again. |
 
 ## Retrying
 
@@ -45,4 +49,5 @@ payloads are never logged. Managers and auditors see the log on the transaction 
 
 - Cancel a submitted invoice (cancellation policy is an open business decision; use a return).
 - Move a failed business's items to another business.
-- Settle or allocate payment between businesses.
+- Settle money between businesses, or move one business's share of a payment to another.
+- Create a Payment Entry again after somebody cancelled it on the business site.

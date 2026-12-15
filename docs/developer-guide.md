@@ -29,8 +29,9 @@ Dependencies point downwards only: pages → `api` → `services` → `integrati
 3. **Every remote write carries the batch idempotency marker and is preceded by reconciliation.**
 4. **Every whitelisted function checks roles on the server** and, if it takes a transaction or profile, access to it.
 5. **Use `utils.audit.log_operation`** for each remote call and state change.
-6. **No financial decisions.** Payments, settlement, cancellation of submitted invoices: see the open decisions in [architecture.md](architecture.md#9-open-business-decisions-not-implemented-by-design).
-7. **Configuration over code.** No site URLs, companies, warehouses, price lists, tax templates or credentials in code or fixtures.
+6. **One calculation.** Only `allocation_service` shares money; amounts are never calculated in the browser.
+7. **No financial decisions.** Advances, settlement between businesses, cancellation of submitted invoices: see the open decisions in [architecture.md](architecture.md#9-open-business-decisions-not-implemented-by-design).
+8. **Configuration over code.** No site URLs, companies, warehouses, price lists, tax templates or credentials in code or fixtures.
 
 ## Front end
 
@@ -107,6 +108,9 @@ Besides Frappe's defaults, these indexes back the busiest queries (audit finding
 | `tabSanvidhi POS Transaction` | `status_confirmed_on_index` | `status, confirmed_on` | Dashboard counts by status; status filters |
 | `tabSanvidhi POS Transaction` | `status_modified_index` | `status, modified` | Invoice Recovery transaction list; stuck-checkout and stale-preview jobs |
 | `tabSanvidhi POS Transaction` | `cashier_status_index` | `cashier, status` | A cashier's held carts |
+| `tabSanvidhi Invoice Batch` | `site_invoice_index`, `site_return_index` | `site_connection` with `remote_invoice` / `return_against_invoice` | The POS sale and credit notes behind an invoice (dues) |
+| `tabSanvidhi POS Payment` | `posting_index` | `posting_status, posting_due` | Payments waiting to be posted; recovery list |
+| `tabSanvidhi POS Payment` | `remote_invoice` | `remote_invoice` | Money received for an invoice |
 | `tabSanvidhi Operation Log` | `transaction_ref_index` | `transaction_ref` | Audit history of a transaction |
 
 Single-column indexes are `search_index` on the field in the DocType JSON. Composite ones are created by
@@ -122,6 +126,8 @@ next migrate recreates them, then:
 ```sql
 ALTER TABLE `tabSanvidhi Invoice Batch` DROP INDEX `transaction_index`, DROP INDEX `status_submitted_on_index`, DROP INDEX `status_modified_index`;
 ALTER TABLE `tabSanvidhi POS Transaction` DROP INDEX `status_confirmed_on_index`, DROP INDEX `status_modified_index`, DROP INDEX `cashier_status_index`;
+ALTER TABLE `tabSanvidhi Invoice Batch` DROP INDEX `site_invoice_index`, DROP INDEX `site_return_index`;
+ALTER TABLE `tabSanvidhi POS Payment` DROP INDEX `posting_index`, DROP INDEX `remote_invoice`;
 ALTER TABLE `tabSanvidhi Operation Log` DROP INDEX `transaction_ref_index`;
 ```
 

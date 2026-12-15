@@ -43,11 +43,14 @@ def build_sale_payload(conn, batch, items, transaction_name: str) -> dict:
 	return payload
 
 
-def build_return_payload(client: SiteClient, conn, batch, lines: list[dict], transaction_name: str) -> dict:
+def build_return_payload(client: SiteClient, conn, batch, lines: list[dict], transaction_name: str,
+	reduce_original: bool = False) -> dict:
 	"""Credit note against the original invoice, produced by ERPNext's own `make_sales_return`.
 
 	`lines` holds {"remote_item_row": <original Sales Invoice Item name>, "qty": <positive qty>}.
 	Rows not being returned are dropped, quantities are set (negative), everything else is ERPNext's.
+	reduce_original: apply the credit to the original invoice's outstanding amount. ERPNext keeps it on the credit
+	note anyway if it is more than that.
 	"""
 	doc = client.call(
 		"erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return",
@@ -67,6 +70,8 @@ def build_return_payload(client: SiteClient, conn, batch, lines: list[dict], tra
 	doc["items"] = kept
 	doc["remarks"] = remarks_for(batch.idempotency_key, transaction_name)
 	doc.pop("payments", None)
+	if reduce_original:
+		doc["update_outstanding_for_self"] = 0
 	return doc
 
 

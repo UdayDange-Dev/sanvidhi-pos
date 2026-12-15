@@ -159,6 +159,7 @@ class SposHome {
 		const k = d.kpis || {};
 		const t = [];
 		if (S.can("sell")) t.push(S.tile({ label: __("Open POS"), route: "spos-terminal", icon: "store" }));
+		if (S.can("sell")) t.push(S.tile({ label: __("Collect Dues"), route: "spos-dues", icon: "hand-coins" }));
 		t.push(S.tile({ label: __("Transactions"), route: "spos-transactions", icon: "receipt" }));
 		t.push(S.tile({ label: __("Product Browser"), route: "spos-products", icon: "package" }));
 		if (S.can("sell")) t.push(S.tile({ label: __("Customers"), route: "spos-customers", icon: "users" }));
@@ -177,6 +178,7 @@ class SposHome {
 		const groups = [
 			{ title: __("Operations"), icon: "store", links: [
 				...L(__("POS Counter"), "spos-terminal", S.can("sell")),
+				...L(__("Collect Dues"), "spos-dues"),
 				...L(__("Transactions"), "spos-transactions"),
 				...L(__("Product Browser"), "spos-products"),
 				...L(__("Customers"), "spos-customers", S.can("sell")),

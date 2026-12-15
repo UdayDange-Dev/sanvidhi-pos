@@ -47,8 +47,9 @@ Closing the review without confirming (button, ✕ or Esc) returns to the cart. 
 also be returned to the cart or cancelled from its transaction page.
 
 ### 3. Confirm (`confirm_checkout`)
-The cashier takes the payment and confirms the exact preview. Each business must be paid exactly
-([payments.md](payments.md)). The server checks the hash (a changed preview must be re-prepared),
+The cashier takes the payment and confirms the exact preview. The payment is shared
+between the businesses in proportion to their invoices; what is not paid must be confirmed as due
+([payment-allocation.md](payment-allocation.md)). The server checks the hash (a changed preview must be re-prepared),
 records the request id (a double click returns the same result), moves the transaction to **Processing** and
 enqueues submission. The POS Counter page follows progress via realtime events and `get_status` polling.
 
@@ -83,8 +84,9 @@ replace or change them. Totals are grouped by currency; amounts in different cur
 
 ## Payments
 
-Taken at confirmation and recorded per business; nothing is posted to a business site yet, so the invoices stay
-outstanding there. See [payments.md](payments.md).
+Taken at confirmation, shared between the businesses and recorded per business. Dues are collected later on **Collect
+Dues**. Posting Payment Entries to the business sites is off by default, so the invoices stay outstanding there until
+it is switched on. See [payments.md](payments.md) and [payment-allocation.md](payment-allocation.md).
 
 ## Returns
 
@@ -92,7 +94,8 @@ From **Returns** (managers): find the sale, pick lines and quantities (never mor
 returned), create the return transaction (`SPOS-RET-…`, status *Return Pending*), then prepare and confirm
 exactly like a sale. Each line is routed to the **site and Sales Invoice it was originally sold on**;
 ERPNext's own `make_sales_return` builds the credit note, which is trimmed to the chosen lines and quantities.
-Refunding money is a payment decision and is not performed.
+The refund is recorded afterwards, up to the money received
+that is no longer owed ([payment-allocation.md](payment-allocation.md#12-returns-and-refunds)).
 
 ## Guarantees
 

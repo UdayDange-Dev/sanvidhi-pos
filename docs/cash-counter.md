@@ -1,7 +1,7 @@
 # Cash counter management
 
 A **counter session** tracks the physical cash in one POS counter's drawer, from the opening float to the count at
-closing. It is drawer tracking only. It does **not** settle money between businesses, create Payment Entries,
+closing. It is drawer tracking only. It does **not** settle money between businesses
 or change anything on a business site.
 
 ## Workflow
@@ -23,7 +23,7 @@ or change anything on a business site.
 5. A manager reviews the closed session on **POS Counter Management** and marks it reviewed, with notes.
 
 ```
-Expected Closing Cash = Opening Cash + Cash Sales + Cash In − Cash Out − Cash Refunds (+ signed Adjustments)
+Expected Closing Cash = Opening Cash + Cash Sales + Cash From Dues + Cash In − Cash Out − Cash Refunds (+ signed Adjustments)
 Variance              = Counted Cash − Expected Closing Cash
 ```
 
@@ -61,6 +61,8 @@ variance is recorded as it is: no movement is created to hide it, and the expect
 - **Sales** count while the transaction is Processing, Completed or Partially Completed. **Refunds** (payments
   recorded on a return) count when the return is Completed or Partially Completed. Cash recorded on Failed or
   Cancelled transactions is listed as *not counted* in the session details, never silently added.
+- **Cash From Dues** is cash of due collections recorded in the session. An amount a customer still owes is never
+  counted, and *Reversed* payments are listed as *not counted*.
 - A session cannot be closed while one of its transactions is still Pending or Processing; see
   [Checkouts in progress](#checkouts-in-progress).
 - Figures follow the session a payment is linked to, not dates, so a session that runs past midnight, or a
@@ -91,8 +93,9 @@ meanwhile, closing is refused and the dialog shows the new figure. It is compare
 
 ## Businesses
 
-The session lists cash per business, as the cashier entered it: every payment is made to one business. Payments
-recorded before that was required may show as **Not allocated**.
+The session lists cash per business: sales, dues and refunds. The server shares each payment in proportion to what
+the businesses are owed ([payment-allocation.md](payment-allocation.md)); all of it is in this one drawer. Older
+payments without a business show as **Not allocated**.
 
 ## Checkout gating
 
@@ -135,7 +138,7 @@ is allowed.
 |---|---|
 | Sanvidhi POS Counter Session | One opening-to-closing period of a POS counter's drawer. Submittable; the closing summary is frozen on submit. |
 | Sanvidhi POS Cash Movement | Cash In, Cash Out or Adjustment against a session. Submitted on creation. |
-| Sanvidhi Counter Session Business | Child of the session: cash sales and refunds per business site. |
+| Sanvidhi Counter Session Business | Child of the session: cash sales, cash from dues and refunds per business site. |
 | Sanvidhi Denomination Count | Child of the session: the opening and closing counts, one row per denomination. |
 | Sanvidhi Cash Denomination | Child of POS Settings: the configured notes and coins. |
 

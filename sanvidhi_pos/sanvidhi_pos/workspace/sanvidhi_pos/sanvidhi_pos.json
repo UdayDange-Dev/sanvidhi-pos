@@ -1,6 +1,6 @@
 {
  "charts": [],
- "content": "[{\"id\": \"spHeader01\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Sanvidhi POS</b></span>\", \"col\": 12}}, {\"id\": \"spTagline1\", \"type\": \"paragraph\", \"data\": {\"text\": \"<i>One Checkout. Multiple Businesses. One Experience.</i> Today's figures are on <b>POS Home</b>.\", \"col\": 12}}, {\"id\": \"spQAHead01\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h5\\\"><b>Quick Access</b></span>\", \"col\": 12}}, {\"id\": \"spQA00\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Home\", \"col\": 3}}, {\"id\": \"spQA01\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Counter\", \"col\": 3}}, {\"id\": \"spQA02\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Transactions\", \"col\": 3}}, {\"id\": \"spQA03\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Product Browser\", \"col\": 3}}, {\"id\": \"spQA04\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Customers\", \"col\": 3}}, {\"id\": \"spQA05\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Returns\", \"col\": 3}}, {\"id\": \"spQA06\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Invoice Recovery\", \"col\": 3}}, {\"id\": \"spQA07\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Counters\", \"col\": 3}}, {\"id\": \"spQA08\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Counter Sessions\", \"col\": 3}}, {\"id\": \"spQA09\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Cash Movements\", \"col\": 3}}, {\"id\": \"spWSHead01\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h5\\\"><b>Workspace</b></span>\", \"col\": 12}}, {\"id\": \"spCard00\", \"type\": \"card\", \"data\": {\"card_name\": \"Operations\", \"col\": 4}}, {\"id\": \"spCard01\", \"type\": \"card\", \"data\": {\"card_name\": \"Counter & Cash Management\", \"col\": 4}}, {\"id\": \"spCard02\", \"type\": \"card\", \"data\": {\"card_name\": \"Integrations\", \"col\": 4}}, {\"id\": \"spCard03\", \"type\": \"card\", \"data\": {\"card_name\": \"Administration\", \"col\": 4}}]",
+ "content": "[{\"id\": \"spHeader01\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Sanvidhi POS</b></span>\", \"col\": 12}}, {\"id\": \"spTagline1\", \"type\": \"paragraph\", \"data\": {\"text\": \"<i>One Checkout. Multiple Businesses. One Experience.</i> Today's figures are on <b>POS Home</b>.\", \"col\": 12}}, {\"id\": \"spQAHead01\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h5\\\"><b>Quick Access</b></span>\", \"col\": 12}}, {\"id\": \"spQA00\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Home\", \"col\": 3}}, {\"id\": \"spQA01\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Counter\", \"col\": 3}}, {\"id\": \"spQA10\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Collect Dues\", \"col\": 3}}, {\"id\": \"spQA02\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Transactions\", \"col\": 3}}, {\"id\": \"spQA03\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Product Browser\", \"col\": 3}}, {\"id\": \"spQA04\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Customers\", \"col\": 3}}, {\"id\": \"spQA05\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Returns\", \"col\": 3}}, {\"id\": \"spQA06\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Invoice Recovery\", \"col\": 3}}, {\"id\": \"spQA07\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"POS Counters\", \"col\": 3}}, {\"id\": \"spQA08\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Counter Sessions\", \"col\": 3}}, {\"id\": \"spQA09\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Cash Movements\", \"col\": 3}}, {\"id\": \"spWSHead01\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h5\\\"><b>Workspace</b></span>\", \"col\": 12}}, {\"id\": \"spCard00\", \"type\": \"card\", \"data\": {\"card_name\": \"Operations\", \"col\": 4}}, {\"id\": \"spCard01\", \"type\": \"card\", \"data\": {\"card_name\": \"Counter & Cash Management\", \"col\": 4}}, {\"id\": \"spCard02\", \"type\": \"card\", \"data\": {\"card_name\": \"Integrations\", \"col\": 4}}, {\"id\": \"spCard03\", \"type\": \"card\", \"data\": {\"card_name\": \"Administration\", \"col\": 4}}]",
  "creation": "2026-12-13 23:20:44.235473",
  "custom_blocks": [],
  "docstatus": 0,
@@ -17,7 +17,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Operations",
-   "link_count": 6,
+   "link_count": 7,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -27,6 +27,16 @@
    "label": "POS Counter",
    "link_count": 0,
    "link_to": "spos-terminal",
+   "link_type": "Page",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Collect Dues",
+   "link_count": 0,
+   "link_to": "spos-dues",
    "link_type": "Page",
    "onboard": 0,
    "type": "Link"
@@ -196,7 +206,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-15 10:00:00.000000",
+ "modified": "2026-12-16 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS",
@@ -242,6 +252,13 @@
    "doc_view": "",
    "label": "POS Counter Management",
    "link_to": "spos-counters",
+   "type": "Page"
+  },
+  {
+   "color": "Blue",
+   "doc_view": "",
+   "label": "Collect Dues",
+   "link_to": "spos-dues",
    "type": "Page"
   },
   {

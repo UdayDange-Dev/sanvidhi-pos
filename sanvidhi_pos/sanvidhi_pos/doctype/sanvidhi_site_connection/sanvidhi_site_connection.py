@@ -10,6 +10,7 @@ from frappe.utils.password import remove_encrypted_password
 from sanvidhi_pos.integrations import payment_accounts
 from sanvidhi_pos.utils.audit import log_operation
 from sanvidhi_pos.utils.exceptions import RemoteSiteError, SanvidhiPOSError
+from sanvidhi_pos.utils.payment_methods import active as active_methods
 from sanvidhi_pos.utils.permissions import ADMIN_ROLES, require_roles
 from sanvidhi_pos.utils.validators import check_destination, validate_site_code
 
@@ -45,6 +46,23 @@ class SanvidhiSiteConnection(Document):
 			self.last_test_message = _("Configuration changed. Run Test Connection.") if not self.is_new() else None
 
 		self._check_payment_accounts()
+		self._check_posting()
+
+	def _check_posting(self):
+		"""Payments are posted only to a tested site on which every POS payment method has a valid account."""
+		turned_on = self.post_payments and (self.is_new() or self.has_value_changed("post_payments"))
+		if self.is_new() or self.has_value_changed("post_payments"):
+			if self.post_payments or not self.is_new():
+				require_roles(ADMIN_ROLES)
+			self.flags.posting_changed = not self.is_new() or bool(self.post_payments)
+		if not self.post_payments:
+			return
+		if turned_on and self.connection_status != "Connected":
+			frappe.throw(_("Run Test Connection before switching on Post Payments to ERPNext."))
+		valid = {r.mode_of_payment for r in self.payment_accounts if r.check_status == "Valid"}
+		missing = [m["name"] for m in active_methods() if m["name"] not in valid]
+		if missing and turned_on:
+			frappe.throw(_("Post Payments to ERPNext needs a valid account for every payment method. Missing: {0}").format(", ".join(missing)))
 
 	def _check_payment_accounts(self):
 		"""Changed accounts are checked on the business site before they are saved. Without a tested
@@ -79,6 +97,8 @@ class SanvidhiSiteConnection(Document):
 			row.update({"check_status": "Valid", "checked_on": now_datetime()})
 
 	def on_update(self):
+		if self.flags.posting_changed:
+			log_operation("Payment Posting Switched", "Info", site=self.name, message="on" if self.post_payments else "off")
 		if self._password_changed_on_save:
 			log_operation("Credentials Rotated", "Info", site=self.name)
 

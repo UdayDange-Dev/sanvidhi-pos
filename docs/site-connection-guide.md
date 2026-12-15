@@ -105,4 +105,8 @@ Plain `http://` is additionally accepted for trusted hosts only when
 
 After the connection works, *Actions → Set Payment Accounts* maps each payment method to a Mode of Payment and an
 account of this business. The integration user needs read access to **Account** and **Mode of Payment**
-(*Accounts User* has both). Nothing is posted to these accounts yet; see [payments.md](payments.md).
+(*Accounts User* has both).
+
+Payments are sent to these accounts only after an administrator switches on **Post Payments to ERPNext** (default off).
+The integration user then also needs to read, create and submit **Payment Entry** (*Accounts User* has this). See
+[payment-allocation.md](payment-allocation.md#9-payment-entries-on-the-business-sites).

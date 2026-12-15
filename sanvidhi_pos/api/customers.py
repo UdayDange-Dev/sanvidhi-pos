@@ -75,3 +75,17 @@ def create_remote_customer(customer: str, site_connection: str, pos_profile: str
 	_require_site_access(site_connection, pos_profile)
 	with remote_errors():
 		return customer_service.create_remote_customer(customer, site_connection)
+
+
+@frappe.whitelist(methods=["POST"])
+def ensure_customer(customer: str, pos_profile: str | None = None) -> list[dict]:
+	"""Create or link the customer on every business of the profile (managers without a profile: every enabled
+	business). Safe to repeat: only what is missing is done."""
+	require_roles(SELL_ROLES)
+	if pos_profile:
+		sites = [row.site_connection for row in require_profile(pos_profile).sites]
+	elif is_manager():
+		sites = [s.name for s in get_enabled_sites()]
+	else:
+		frappe.throw(_("A POS profile is required."), frappe.PermissionError)
+	return customer_service.ensure_everywhere(customer, sites)

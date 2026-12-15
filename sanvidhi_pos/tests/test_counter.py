@@ -59,8 +59,15 @@ class CounterTestCase(SanvidhiTestCase):
 		status = self.checkout(txn.name)
 		return self.txn(txn.name), status
 
-	def pay(self, txn_name, rows):
-		return payment_service.record_payments(self.txn(txn_name), rows)
+	def pay(self, txn_name, rows, due_amount=None):
+		"""Record payments; correcting those of a sale is a manager's action."""
+		txn, user = self.txn(txn_name), frappe.session.user
+		if txn.status != "Pending":
+			frappe.set_user(MANAGER)
+		try:
+			return payment_service.record_payments(txn, rows, due_amount)
+		finally:
+			frappe.set_user(user)
 
 	def fig(self, session):
 		return counter_service.compute(session)
@@ -141,8 +148,9 @@ class TestCashSales(CounterTestCase):
 		self.assertEqual(txn.counter_session, s.name)
 		rows = self.pay(txn.name, [{"mode_of_payment": CASH, "amount": 200, "intended_site": ASFSL},
 			{"mode_of_payment": UPI, "amount": 36, "reference_no": "UPI-123"}])
-		self.assertEqual([r["is_cash"] for r in rows], [1, 0])
-		self.assertEqual({r["counter_session"] for r in rows}, {s.name})
+		kept = [r for r in rows if r["status"] != "Reversed"]
+		self.assertEqual([r["is_cash"] for r in kept], [1, 0])
+		self.assertEqual({r["counter_session"] for r in kept}, {s.name})
 		f = self.fig(s.name)
 		self.assertEqual((f["cash_sales"], f["non_cash_total"], f["expected_cash"]), (200, 36, 1200))
 		self.assertEqual(f["sale_count"], 1)
@@ -152,18 +160,19 @@ class TestCashSales(CounterTestCase):
 		s = self.open(cash=0)
 		txn, _status = self.sale()
 		self.pay(txn.name, [{"mode_of_payment": CASH, "amount": 236}])
-		self.pay(txn.name, [{"mode_of_payment": CASH, "amount": 236}])  # recorded again: replaces, not adds
+		self.pay(txn.name, [{"mode_of_payment": CASH, "amount": 236}])  # recorded again: the old row is reversed
 		self.assertEqual(self.fig(s.name)["cash_sales"], 236)
-		self.assertEqual(len(self.txn(txn.name).payments), 1)
+		self.assertEqual([r.status for r in self.txn(txn.name).payments], ["Reversed", "Reversed", "Recorded"])
 
-	def test_unallocated_cash_is_not_split_between_businesses(self):
+	def test_shared_cash_is_one_drawer_amount(self):
 		s = self.open(cash=0)
 		txn, status = self.sale(lines=[{"site_connection": ASFSL, "item_code": "SEED-001", "qty": 1},
 			{"site_connection": SAI, "item_code": "SEED-001", "qty": 1}])
 		self.assertEqual(status["status"], "Completed")
-		with self.assertRaises(SanvidhiPOSError):
-			self.pay(txn.name, [{"mode_of_payment": CASH, "amount": 212}])
-		self.assertEqual(self.fig(s.name)["cash_sales"], 0)
+		self.pay(txn.name, [{"mode_of_payment": CASH, "amount": 212}])
+		f = self.fig(s.name)
+		self.assertEqual((f["cash_sales"], f["expected_cash"]), (212, 212))
+		self.assertEqual({b["site_connection"]: b["cash_sales"] for b in f["cash_by_business"]}, {ASFSL: 118, SAI: 94})
 
 	def test_checkout_requires_open_session(self):
 		frappe.set_user(CASHIER)
