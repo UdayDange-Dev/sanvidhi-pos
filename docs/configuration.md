@@ -76,3 +76,8 @@ the cart, checkout stops and asks the cashier to link or create — or to sell a
 | `product_service.scheduled_sync` | hourly (long) | Refreshes stale product caches. |
 
 The Operation Log is cleared after 90 days by Frappe's standard log clearing (change it in **Log Settings**).
+
+## Payment methods and accounts
+
+*POS Settings → Payment Methods* lists what cashiers can choose. *ERPNext Site Connection → Actions → Set Payment
+Accounts* maps each method to an account of that business. See [payments.md](payments.md).

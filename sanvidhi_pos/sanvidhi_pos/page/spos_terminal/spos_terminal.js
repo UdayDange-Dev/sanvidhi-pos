@@ -865,7 +865,7 @@ class SposTerminal {
 			${body}
 			<div class="spos-preview-grand">${preview.ready ? __("Amount payable") + ": " + totals : ""}</div>
 			<div class="spos-note">${preview.ready
-				? __("These figures were calculated by each business. Confirming submits one invoice per business. Payment collection between businesses is not settled by Sanvidhi POS.")
+				? __("These figures were calculated by each business. Take the payment next; confirming it submits one invoice per business.")
 				: __("Some businesses could not prepare an invoice. Fix the problem shown and review again, or go back to the cart.")}</div>
 			${preview.expires_at ? `<div class="spos-muted">${__("This review expires at {0}.", [S.datetime(preview.expires_at)])}</div>` : ""}`);
 		d.fields_dict.body.$wrapper.on("click", ".spos-fix-link", (e) => {
@@ -879,19 +879,30 @@ class SposTerminal {
 
 		const request_id = frappe.utils.get_random(16);
 		if (preview.ready) {
-			d.set_primary_action(__("Confirm and create invoices"), async () => {
-				d.get_primary_btn().prop("disabled", true);
-				confirming = true;
-				try {
-					const status = await S.call("checkout.confirm_checkout", { transaction: txn, preview_hash: preview.preview_hash, request_id });
-					left = true;
-					d.hide();
-					this.after_confirm(txn, status);
-				} catch (e) {
-					confirming = false;
-					d.get_primary_btn().prop("disabled", false);
-					if (!d.display) to_cart(); // closed while confirming, and the confirmation was refused
-				}
+			const due = preview.sites.map((s) => ({ site_connection: s.site_connection, site_name: s.site_name, currency: s.currency, amount: flt(s.rounded_total || s.grand_total, 2) }));
+			let payments = preview.payments;
+			d.set_primary_action(__("Take payment"), async () => {
+				const status = await S.counter.payment_dialog({
+					transaction: txn, due, existing: payments, submit_label: __("Confirm and create invoices"),
+					save: async (rows) => {
+						payments = (await S.call("checkout.record_payments", { transaction: txn, payments: rows }, { freeze: true })).payments;
+					},
+					submit: async (rows) => {
+						confirming = true;
+						payments = JSON.parse(rows);
+						try {
+							return await S.call("checkout.confirm_checkout", { transaction: txn, preview_hash: preview.preview_hash, request_id, payments: rows }, { freeze: true });
+						} catch (e) {
+							confirming = false;
+							if (!d.display) to_cart(); // closed while confirming, and the confirmation was refused
+							throw e;
+						}
+					},
+				});
+				if (!status) return;
+				left = true;
+				d.hide();
+				this.after_confirm(txn, status);
 			});
 		} else {
 			d.set_primary_action(__("Review again"), () => {
@@ -913,6 +924,7 @@ class SposTerminal {
 		this.$body.find(".spos-cust-sites").empty();
 		this.render_cart();
 		this.show_status(txn, status);
+		this.load_counter(false); // the drawer figures include the new cash
 	}
 
 	show_status(txn, status) {
@@ -941,8 +953,6 @@ class SposTerminal {
 				stop();
 				if (st.status !== "Failed" && st.status !== "Cancelled") {
 					d.set_primary_action(__("Receipt"), () => S.show_receipt(txn));
-					d.set_secondary_action_label(__("Record payment"));
-					d.set_secondary_action(() => this.record_payment(txn, st));
 				} else {
 					d.set_primary_action(__("Open transaction"), () => {
 						d.hide();
@@ -966,16 +976,6 @@ class SposTerminal {
 		};
 		render(status);
 		d.show();
-	}
-
-	async record_payment(txn, status) {
-		const r = await this.S.counter.payment_dialog({
-			transaction: txn,
-			is_return: false,
-			amount: status.invoice_total,
-			sites: (status.batches || []).filter((b) => b.status === "Submitted").map((b) => ({ site_connection: b.site_connection, site_name: b.site_name })),
-		});
-		if (r) this.load_counter();
 	}
 
 	// ------------------------------------------------------------------ cash counter

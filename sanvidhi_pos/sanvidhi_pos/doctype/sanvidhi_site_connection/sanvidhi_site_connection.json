@@ -34,6 +34,8 @@
   "territory",
   "taxes_and_charges",
   "update_stock",
+  "sb_payment_accounts",
+  "payment_accounts",
   "sb_features",
   "product_sync_enabled",
   "customer_sync_enabled",
@@ -106,7 +108,7 @@
    "label": "Endpoint and Credentials"
   },
   {
-   "description": "https://erp.example.com \u2014 scheme and host only.",
+   "description": "https://erp.example.com — scheme and host only.",
    "fieldname": "base_url",
    "fieldtype": "Data",
    "label": "Base URL",
@@ -217,6 +219,18 @@
    "label": "Update Stock on Invoice"
   },
   {
+   "fieldname": "sb_payment_accounts",
+   "fieldtype": "Section Break",
+   "label": "Payment Accounts"
+  },
+  {
+   "description": "Where each payment method is kept in this business's books. Checked on the business site. Nothing is posted to these accounts yet.",
+   "fieldname": "payment_accounts",
+   "fieldtype": "Table",
+   "label": "Payment Accounts",
+   "options": "Sanvidhi Site Payment Account"
+  },
+  {
    "fieldname": "sb_features",
    "fieldtype": "Section Break",
    "label": "Features"
@@ -299,7 +313,7 @@
  "index_web_pages_for_search": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-13 23:57:09.792974",
+ "modified": "2026-12-15 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi Site Connection",

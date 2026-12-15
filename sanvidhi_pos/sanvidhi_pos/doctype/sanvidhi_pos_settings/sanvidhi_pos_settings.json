@@ -21,7 +21,9 @@
   "cash_denominations",
   "sb_network",
   "allow_insecure_http_for_trusted_hosts",
-  "trusted_hosts"
+  "trusted_hosts",
+  "sb_payment_methods",
+  "payment_methods"
  ],
  "fields": [
   {
@@ -115,6 +117,18 @@
    "fieldtype": "Table",
    "label": "Cash Denominations",
    "options": "Sanvidhi Cash Denomination"
+  },
+  {
+   "fieldname": "sb_payment_methods",
+   "fieldtype": "Section Break",
+   "label": "Payment Methods"
+  },
+  {
+   "description": "Methods offered at the POS counter, in this order. Only a Mode of Payment of type Cash is drawer cash. Disable a method instead of deleting it.",
+   "fieldname": "payment_methods",
+   "fieldtype": "Table",
+   "label": "Payment Methods",
+   "options": "Sanvidhi POS Payment Method"
   }
  ],
  "grid_page_length": 50,
@@ -122,7 +136,7 @@
  "issingle": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-14 20:00:00.000000",
+ "modified": "2026-12-15 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS Settings",

@@ -10,7 +10,7 @@ or change anything on a business site.
    **counting the drawer note by note and coin by coin** (see [Denomination counting](#denomination-counting)).
    The counted total becomes the **opening cash** (the float). Optional notes; the cashier confirms before the
    session opens.
-2. Sales go on as usual. When a sale is completed, *Record payment* stores what was received per mode of payment.
+2. Sales go on as usual. Payment is taken when the sale is confirmed ([payments.md](payments.md)).
    Cash rows are tied to the open session; UPI, card and other non-cash modes are stored but never counted as
    drawer cash.
 3. *Cash In* / *Cash Out* record float top-ups, petty-cash expenses, bank deposits and so on, each with a
@@ -91,10 +91,8 @@ meanwhile, closing is refused and the dialog shows the new figure. It is compare
 
 ## Businesses
 
-The session lists cash per business only where the cashier recorded a payment *for* a business site
-(`intended_site`). Everything else is shown as **Not allocated**. Sanvidhi POS does not decide which business a
-cash payment belongs to, because that is part of the open payment and settlement decision
-([architecture.md §7](architecture.md)).
+The session lists cash per business, as the cashier entered it: every payment is made to one business. Payments
+recorded before that was required may show as **Not allocated**.
 
 ## Checkout gating
 
@@ -146,7 +144,7 @@ is allowed.
 | Endpoint | Method | Purpose |
 |---|---|---|
 | `get_terminal_session(terminal)` | GET | The caller's open session on a POS counter (`terminal` = POS counter ID), with live figures, or none. |
-| `payment_modes()` | GET | Enabled modes of payment and whether each is cash. |
+| `payment_modes()` | GET | The payment methods of POS Settings in order: `name`, `type`, `is_cash`, `require_reference`. |
 | `cash_denominations()` | GET | The enabled notes and coins, in counting order. |
 | `open_counter(terminal, denominations, opening_notes?, opening_cash?)` | POST | Open a session. `denominations`: `[{currency_type, denomination, quantity}]`; `opening_cash`, if sent, must equal the counted total. |
 | `record_cash_movement(counter_session, movement_type, amount, reason, reference_no?, notes?)` | POST | Cash In, Cash Out or (managers) Adjustment. |

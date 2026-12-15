@@ -41,7 +41,7 @@ accounting and payments.
 | Sanvidhi POS Terminal | Master | A **POS counter**: a physical counter bound to a profile. Shown as "POS Counter" in Desk; the DocType name is kept for compatibility (see below). |
 | Sanvidhi POS Transaction | Transaction | One checkout (sale or return). A Draft transaction *is* the saved cart. |
 | Sanvidhi POS Transaction Item | Child | One cart line, keeping its source site and remote item identity. |
-| Sanvidhi POS Payment | Child | A payment the cashier *recorded*. Never settled, never sent to a business site. |
+| Sanvidhi POS Payment | Child | A payment for one business, with its status and its separate ERPNext posting status. Not sent to a business site yet. |
 | Sanvidhi Invoice Batch | Transaction | The work for one business site inside one transaction: one remote Sales Invoice (or return), its idempotency key, status, remote totals and taxes, attempts. |
 | Sanvidhi Customer Mapping | Master | Local Customer ↔ customer on one business site. Never merged automatically. |
 | Sanvidhi Product Cache | Cache | Read-only copy of business-site items, prices and stock for fast search. Unique per (site, item code). |
@@ -114,18 +114,16 @@ routes to the **original batch's site and original invoice**. The remote return 
 and submitted, using the same batch, marker and reconciliation machinery. Returnable quantity is the original
 quantity minus every non-cancelled, non-failed return, so a line cannot be returned twice.
 
-## 7. Payments — deliberately not settled
+## 7. Payments — recorded, not posted
 
-Who collects money for which business, and how it is settled between companies, is not decided. Until it is:
+See [payments.md](payments.md). Approved rules: each business's invoice is paid in full at confirmation (no credit
+sales), a payment covering several businesses is split, and only managers mark payments as settled.
 
-- Remote invoices are created as ordinary (non-POS) Sales Invoices and stay **outstanding** on each site.
-- The cashier can **record** payments received (mode, amount, reference). They are stored on the
-  transaction as `Recorded (Not Settled)` and are never sent to a business site.
-- No Payment Entry is created anywhere, and no money is allocated between businesses.
-- `services/payment_service.py` defines the interface a future, approved settlement method will implement.
-- Cash payments (and cash refunds on returns) are tied to the cashier's **counter session** so the drawer
-  can be reconciled ([cash-counter.md](cash-counter.md)). This is physical cash tracking, not settlement:
-  a cash payment's business is only what the cashier recorded, and nothing is split between businesses.
+- Remote invoices are ordinary (non-POS) Sales Invoices. No Payment Entry is created yet, so they stay
+  **outstanding** on each site. The approved design posts one Payment Entry per payment, off by default per site.
+- Payment status and ERPNext posting status are separate fields; neither changes the other.
+- No money is moved or allocated between businesses.
+- Cash is tied to the cashier's **counter session** so the drawer can be reconciled ([cash-counter.md](cash-counter.md)).
 
 ## 8. Security
 
@@ -147,9 +145,9 @@ Who collects money for which business, and how it is settled between companies, 
 
 ## 9. Open business decisions (not implemented, by design)
 
-1. Payment collection and intercompany settlement (who collects, settlement accounts, timing).
-2. Whether POS invoices should be `is_pos` invoices with payments on each site.
+1. Intercompany settlement, when one business collects money for another.
+2. Activating Payment Entry posting on each business site (design approved, not implemented).
 3. Cancellation of submitted invoices (currently only returns/credit notes are supported).
 4. Rounding/consolidated "grand total" across businesses with different currencies (receipt shows per-business totals).
 5. Customer master policy: which site is the source of truth for customer details.
-6. Refunds for returns: credit notes are created on each business site, but paying money back (and by whom) is a payment decision.
+6. Posting refunds of credit notes to each business site.

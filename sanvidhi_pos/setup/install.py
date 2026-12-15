@@ -1,10 +1,11 @@
 # Copyright (c) 2026, AGRI SMART FARM SOLUTIONS LLP and contributors
 # For license information, please see license.txt
 
-"""Idempotent setup: roles exist with Desk access; default cash denominations. Creates no business data."""
+"""Idempotent setup: roles exist with Desk access; default cash denominations and payment methods. Creates no business data."""
 
 import frappe
 
+from sanvidhi_pos.utils import payment_methods
 from sanvidhi_pos.utils.denominations import seed_defaults
 
 ROLES = (
@@ -24,8 +25,11 @@ def ensure_roles() -> None:
 def after_install() -> None:
 	ensure_roles()
 	seed_defaults()
+	payment_methods.rename_wire_transfer()
+	payment_methods.seed_defaults()
 
 
 def after_migrate() -> None:
 	ensure_roles()
 	seed_defaults()
+	payment_methods.seed_defaults()

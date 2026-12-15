@@ -42,5 +42,15 @@ class SanvidhiPOSSettings(Document):
 		if self.cash_denominations and not any(row.enabled for row in self.cash_denominations):
 			frappe.throw(_("Enable at least one cash denomination."))
 
+		seen_methods = set()
+		for row in self.payment_methods:
+			if row.mode_of_payment in seen_methods:
+				frappe.throw(_("Row {0}: payment method {1} is listed twice.").format(row.idx, row.mode_of_payment))
+			seen_methods.add(row.mode_of_payment)
+			if row.enabled and not frappe.db.get_value("Mode of Payment", row.mode_of_payment, "enabled"):
+				frappe.throw(_("Row {0}: Mode of Payment {1} is disabled in ERPNext.").format(row.idx, row.mode_of_payment))
+		if self.payment_methods and not any(row.enabled for row in self.payment_methods):
+			frappe.throw(_("Enable at least one payment method."))
+
 		if self.allow_insecure_http_for_trusted_hosts and not frappe.conf.developer_mode:
 			frappe.msgprint(_("Plain HTTP is ignored on this site because developer mode is off."), indicator="orange")

@@ -15,7 +15,11 @@
   "recorded_by",
   "recorded_on",
   "counter_session",
-  "is_cash"
+  "is_cash",
+  "posting_status",
+  "settled_by",
+  "settled_on",
+  "settlement_reference"
  ],
  "fields": [
   {
@@ -40,19 +44,21 @@
    "label": "Reference No"
   },
   {
-   "description": "Business the customer meant this payment for. Informational only; nothing is settled.",
+   "description": "Business this payment is for.",
    "fieldname": "intended_site",
    "fieldtype": "Link",
-   "label": "Intended Site",
+   "label": "Business",
    "options": "Sanvidhi Site Connection"
   },
   {
-   "default": "Recorded (Not Settled)",
+   "default": "Recorded",
    "fieldname": "status",
-   "fieldtype": "Data",
+   "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Status",
-   "read_only": 1
+   "read_only": 1,
+   "options": "Pending\nRecorded\nSettled\nFailed\nRecorded (Not Settled)",
+   "description": "\"Recorded (Not Settled)\" is the older name of Recorded. It stays on payments recorded before the other statuses existed."
   },
   {
    "fieldname": "recorded_by",
@@ -82,6 +88,34 @@
    "fieldtype": "Check",
    "label": "Drawer Cash",
    "read_only": 1
+  },
+  {
+   "default": "Not Posted",
+   "description": "Whether a Payment Entry exists on the business site. Independent of the payment status.",
+   "fieldname": "posting_status",
+   "fieldtype": "Select",
+   "label": "ERPNext Posting",
+   "options": "Not Posted\nPosted\nFailed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "settled_by",
+   "fieldtype": "Link",
+   "label": "Settled By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "settled_on",
+   "fieldtype": "Date",
+   "label": "Settled On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "settlement_reference",
+   "fieldtype": "Data",
+   "label": "Settlement Reference",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
@@ -89,7 +123,7 @@
  "istable": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-14 00:40:04.310627",
+ "modified": "2026-12-15 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS Payment",

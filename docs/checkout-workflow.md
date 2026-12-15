@@ -47,7 +47,8 @@ Closing the review without confirming (button, ✕ or Esc) returns to the cart. 
 also be returned to the cart or cancelled from its transaction page.
 
 ### 3. Confirm (`confirm_checkout`)
-The cashier confirms the exact preview. The server checks the hash (a changed preview must be re-prepared),
+The cashier takes the payment and confirms the exact preview. Each business must be paid exactly
+([payments.md](payments.md)). The server checks the hash (a changed preview must be re-prepared),
 records the request id (a double click returns the same result), moves the transaction to **Processing** and
 enqueues submission. The POS Counter page follows progress via realtime events and `get_status` polling.
 
@@ -82,12 +83,8 @@ replace or change them. Totals are grouped by currency; amounts in different cur
 
 ## Payments
 
-Not settled — see [architecture.md §7](architecture.md). Invoices are created as ordinary (non-POS) Sales
-Invoices and stay outstanding on each business site. The cashier can **record** what was received
-(`record_payments`); this is stored as *Recorded (Not Settled)* and is never sent to a business site.
-Cash rows are tied to the open counter session and count towards the drawer; on a return, recorded payments
-are cash refunds. When the POS counter requires a counter session, `prepare_checkout` and `confirm_checkout`
-refuse to start without one. See [cash-counter.md](cash-counter.md).
+Taken at confirmation and recorded per business; nothing is posted to a business site yet, so the invoices stay
+outstanding there. See [payments.md](payments.md).
 
 ## Returns
 

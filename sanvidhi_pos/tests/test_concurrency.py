@@ -16,7 +16,7 @@ from frappe.utils import add_to_date, now_datetime
 
 from sanvidhi_pos.services import checkout_service, retry_service
 from sanvidhi_pos.services.cart_service import discard_cart
-from sanvidhi_pos.tests.utils import ASFSL, SAI, SanvidhiTestCase
+from sanvidhi_pos.tests.utils import ASFSL, SAI, SanvidhiTestCase, confirm
 from sanvidhi_pos.utils import locks
 from sanvidhi_pos.utils.locks import TransactionBusyError, is_guarded, transaction_guard
 
@@ -68,7 +68,7 @@ class TestCheckoutConcurrency(SanvidhiTestCase):
 		self.assertTrue(preview["ready"])
 		self.assertEqual(self.drafts(), (1, 1))  # one draft per business site, no orphan
 
-		status = checkout_service.confirm(txn.name, preview["preview_hash"], request_id="click-1")
+		status = confirm(txn.name, preview["preview_hash"], request_id="click-1")
 		self.assertEqual(status["status"], "Completed")
 		self.assertEqual(self.submitted(), (1, 1))
 		self.assertEqual(self.drafts(), (0, 0))
@@ -78,7 +78,7 @@ class TestCheckoutConcurrency(SanvidhiTestCase):
 		outcomes = self.during(
 			self.asfsl, "frappe.client.insert",
 			lambda: self.cart([{"site_connection": ASFSL, "item_code": "SEED-001", "qty": 9}], transaction=txn.name),
-			lambda: checkout_service.confirm(txn.name, "any-hash", request_id="early-click"),
+			lambda: confirm(txn.name, "any-hash", request_id="early-click"),
 			lambda: checkout_service.back_to_cart(txn.name),
 			lambda: checkout_service.cancel(txn.name),
 			lambda: discard_cart(txn.name),
@@ -96,8 +96,8 @@ class TestCheckoutConcurrency(SanvidhiTestCase):
 		txn = self.mixed_cart()
 		preview = checkout_service.prepare(txn.name)
 		outcomes = self.during(self.asfsl, "frappe.client.submit",
-			lambda: checkout_service.confirm(txn.name, preview["preview_hash"], request_id="second-tab"))
-		status = checkout_service.confirm(txn.name, preview["preview_hash"], request_id="first-tab")
+			lambda: confirm(txn.name, preview["preview_hash"], request_id="second-tab"))
+		status = confirm(txn.name, preview["preview_hash"], request_id="first-tab")
 		self.assertAllBusy(outcomes, 1)
 		self.assertEqual(status["status"], "Completed")
 		self.assertEqual(self.submitted(), (1, 1))
@@ -169,4 +169,4 @@ class TestCheckoutConcurrency(SanvidhiTestCase):
 		self.expire_previews(txn.name)
 		self.assertEqual(frappe.db.get_value(TXN, txn.name, "status"), "Pending")
 		self.assertEqual(self.drafts(), (1, 1))
-		self.assertEqual(checkout_service.confirm(txn.name, preview["preview_hash"], request_id="late")["status"], "Completed")
+		self.assertEqual(confirm(txn.name, preview["preview_hash"], request_id="late")["status"], "Completed")

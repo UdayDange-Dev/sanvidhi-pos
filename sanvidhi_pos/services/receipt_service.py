@@ -13,7 +13,7 @@ from frappe import _
 from frappe.utils import flt
 
 from sanvidhi_pos.integrations.site_registry import site_names_map
-from sanvidhi_pos.services import invoice_service
+from sanvidhi_pos.services import invoice_service, payment_service
 
 BRAND = "Sanvidhi POS"
 TAGLINE = "One Checkout. Multiple Businesses. One Experience."
@@ -60,7 +60,6 @@ def get_receipt(txn) -> dict:
 	if pending:
 		notes.append(_("Some items are not invoiced yet: {0}. They will appear on a separate receipt once invoiced.").format(
 			", ".join(p["site_name"] for p in pending)))
-	notes.append(_("Payment recorded at the counter has not been settled with the businesses."))
 
 	return {
 		"brand": BRAND,
@@ -77,6 +76,7 @@ def get_receipt(txn) -> dict:
 		"businesses": businesses,
 		"pending": pending,
 		"totals_by_currency": totals,
-		"payments": [{"mode_of_payment": p.mode_of_payment, "amount": p.amount, "reference_no": p.reference_no} for p in txn.payments],
+		"payments": [{"mode_of_payment": p.mode_of_payment, "amount": p.amount, "reference_no": p.reference_no}
+			for p in txn.payments if payment_service.is_received(p)],
 		"notes": notes,
 	}

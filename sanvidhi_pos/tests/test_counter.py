@@ -11,12 +11,10 @@ from frappe.utils import flt
 from sanvidhi_pos.api.transactions import get_transaction
 from sanvidhi_pos.services import checkout_service, counter_service, payment_service, retry_service, return_service
 from sanvidhi_pos.services.cart_service import save_cart
-from sanvidhi_pos.tests.utils import ASFSL, AUDITOR, CASHIER, MANAGER, NOBODY, OTHER_CASHIER, PROFILE, SAI, SanvidhiTestCase
+from sanvidhi_pos.tests.utils import ASFSL, AUDITOR, CASH, CASHIER, MANAGER, NOBODY, OTHER_CASHIER, PROFILE, SAI, SanvidhiTestCase, UPI, confirm
 from sanvidhi_pos.utils import denominations as cash_count
 from sanvidhi_pos.utils.exceptions import InvalidStateError, SanvidhiPOSError
 
-CASH = "SPOS Test Cash"
-UPI = "SPOS Test UPI"
 T1 = "SPOS-T1"
 T2 = "SPOS-T2"
 SESSION = "Sanvidhi POS Counter Session"
@@ -39,9 +37,6 @@ class CounterTestCase(SanvidhiTestCase):
 	def setUp(self):
 		super().setUp()
 		frappe.defaults.set_global_default("currency", "INR")
-		for mode, kind in ((CASH, "Cash"), (UPI, "Phone")):
-			if not frappe.db.exists("Mode of Payment", mode):
-				frappe.get_doc({"doctype": "Mode of Payment", "mode_of_payment": mode, "type": kind, "enabled": 1}).insert(ignore_permissions=True)
 		for tid in (T1, T2):
 			frappe.get_doc({"doctype": "Sanvidhi POS Terminal", "terminal_id": tid, "terminal_name": f"Counter {tid[-1]}",
 				"pos_profile": PROFILE, "enabled": 1, "require_counter_session": 1}).insert(ignore_permissions=True)
@@ -166,9 +161,9 @@ class TestCashSales(CounterTestCase):
 		txn, status = self.sale(lines=[{"site_connection": ASFSL, "item_code": "SEED-001", "qty": 1},
 			{"site_connection": SAI, "item_code": "SEED-001", "qty": 1}])
 		self.assertEqual(status["status"], "Completed")
-		self.pay(txn.name, [{"mode_of_payment": CASH, "amount": 212.4}])
-		f = self.fig(s.name)
-		self.assertEqual([(b["site_connection"], b["cash_sales"]) for b in f["cash_by_business"]], [(None, 212.4)])
+		with self.assertRaises(SanvidhiPOSError):
+			self.pay(txn.name, [{"mode_of_payment": CASH, "amount": 212}])
+		self.assertEqual(self.fig(s.name)["cash_sales"], 0)
 
 	def test_checkout_requires_open_session(self):
 		frappe.set_user(CASHIER)
@@ -203,7 +198,7 @@ class TestCashSales(CounterTestCase):
 		preview = checkout_service.prepare(txn.name)
 		self.pay(txn.name, [{"mode_of_payment": CASH, "amount": 118}])  # recorded while under review
 		self.asfsl.fail("frappe.client.submit", "error417")
-		status = checkout_service.confirm(txn.name, preview["preview_hash"], request_id="r1")
+		status = confirm(txn.name, preview["preview_hash"], request_id="r1")
 		self.assertEqual(status["status"], "Failed")
 		f = self.fig(s.name)
 		self.assertEqual((f["cash_sales"], f["expected_cash"]), (0, 100))
@@ -219,7 +214,7 @@ class TestCashSales(CounterTestCase):
 		with self.assertRaises(InvalidStateError):  # no refund before the credit note exists
 			self.pay(ret.name, [{"mode_of_payment": CASH, "amount": 118}])
 		preview = checkout_service.prepare(ret.name)
-		self.assertEqual(checkout_service.confirm(ret.name, preview["preview_hash"])["status"], "Completed")
+		self.assertEqual(confirm(ret.name, preview["preview_hash"])["status"], "Completed")
 		with self.assertRaises(SanvidhiPOSError):  # more than the credit note
 			self.pay(ret.name, [{"mode_of_payment": CASH, "amount": 119}])
 		rows = self.pay(ret.name, [{"mode_of_payment": CASH, "amount": 118}])
@@ -233,7 +228,8 @@ class TestClosing(CounterTestCase):
 	def _busy_session(self):
 		s = self.open(cash=1000)
 		txn, _st = self.sale()
-		self.pay(txn.name, [{"mode_of_payment": CASH, "amount": 236, "intended_site": ASFSL}, {"mode_of_payment": UPI, "amount": 0.5}])
+		self.pay(txn.name, [{"mode_of_payment": CASH, "amount": 236, "intended_site": ASFSL}])
+		extra, _st = self.sale()  # paid by UPI
 		counter_service.record_movement(s.name, "Cash In", 100, "Float replenishment")
 		counter_service.record_movement(s.name, "Cash Out", 50, "Petty cash expense")
 		return s, txn
@@ -250,7 +246,7 @@ class TestClosing(CounterTestCase):
 		self.assertEqual(flt(closed.counted_cash), expected - 10)
 		self.assertEqual(flt(closed.variance), -10)
 		self.assertEqual((flt(closed.cash_sales), flt(closed.cash_in), flt(closed.cash_out), flt(closed.cash_refunds)), (236, 100, 50, 0))
-		self.assertEqual(flt(closed.non_cash_total), 0.5)
+		self.assertEqual(flt(closed.non_cash_total), 236)
 		self.assertEqual(closed.closed_by, CASHIER)
 		self.assertTrue(closed.closing_datetime)
 		self.assertEqual([(r.site_connection, flt(r.cash_sales)) for r in closed.cash_by_business], [(ASFSL, 236)])
@@ -355,8 +351,8 @@ class TestReconciliation(CounterTestCase):
 	def test_4_digital_payments_are_not_cash(self):
 		s = self.open(cash=self.OPENING)
 		self.sell([(CASH, 1000), (UPI, 180)])
-		self.sell([(UPI, 5000)], item="FERT-001", qty=20)
-		self.assertEqual(self.close(s, 3871, 3871, "Cash Matched").non_cash_total, 5180)
+		self.sell([(UPI, 5900)], item="FERT-001", qty=20)
+		self.assertEqual(self.close(s, 3871, 3871, "Cash Matched").non_cash_total, 6080)
 
 	def test_5_cash_refund(self):
 		s = self.open(cash=self.OPENING)
@@ -364,7 +360,7 @@ class TestReconciliation(CounterTestCase):
 		frappe.set_user(MANAGER)
 		ret = return_service.create_return(sale.name, [{"original_item": sale.items[0].name, "qty": 2}])  # 236
 		preview = checkout_service.prepare(ret.name)
-		checkout_service.confirm(ret.name, preview["preview_hash"])
+		confirm(ret.name, preview["preview_hash"])
 		self.pay(ret.name, [{"mode_of_payment": CASH, "amount": 200}, {"mode_of_payment": UPI, "amount": 36}])
 		self.close(s, 3671, 3671, "Cash Matched")
 
@@ -502,7 +498,7 @@ class TestMultipleCounters(CounterTestCase):
 		txn, status = self.sale(lines=[{"site_connection": ASFSL, "item_code": "SEED-001", "qty": 1},
 			{"site_connection": SAI, "item_code": "TOOL-001", "qty": 1}])
 		self.assertEqual(status["status"], "Partially Completed")
-		self.pay(txn.name, [{"mode_of_payment": CASH, "amount": 118, "intended_site": ASFSL}])
+		self.pay(txn.name, [{"mode_of_payment": CASH, "amount": 118, "intended_site": ASFSL}, {"mode_of_payment": UPI, "amount": 1416, "intended_site": SAI}])
 		self.assertEqual(self.fig(s.name)["cash_sales"], 118)  # partially completed sale cash is in the drawer
 		closed = counter_service.close_session(s.name, counted(118))
 		frappe.set_user(MANAGER)

@@ -12,10 +12,14 @@ from sanvidhi_pos.services import checkout_service, dashboard_service, return_se
 from sanvidhi_pos.services.cart_service import save_cart
 from sanvidhi_pos.tests.test_counter import CounterTestCase, counted
 from sanvidhi_pos.services import counter_service
-from sanvidhi_pos.tests.utils import ASFSL, AUDITOR, CASHIER, OTHER_CASHIER, PROFILE, SAI, SanvidhiTestCase
+from sanvidhi_pos.tests.utils import ASFSL, AUDITOR, CASHIER, OTHER_CASHIER, PROFILE, SAI, SanvidhiTestCase, confirm
 
 TXN = "Sanvidhi POS Transaction"
 BATCH = "Sanvidhi Invoice Batch"
+
+
+def inr(rows):
+	return flt(sum(r["amount"] for r in rows if r["currency"] == "INR"), 2)
 
 
 def batches(txn_name):
@@ -30,6 +34,19 @@ class TestDashboardFigures(SanvidhiTestCase):
 		frappe.set_user("Administrator")
 		return self.txn(txn.name)
 
+	def setUp(self):
+		super().setUp()
+		# A development site may have its own sales: every figure is compared with what was there before.
+		frappe.set_user("Administrator")
+		self.yesterday = add_days(getdate(today()), -1)
+		self.before = dashboard_service.get_dashboard()
+		self.before_yesterday = dashboard_service.get_dashboard(day=self.yesterday)
+
+	def added(self, d, key, before=None):
+		"""How much a figure grew since the test started."""
+		old, new = (before or self.before)["kpis"][key], d["kpis"][key]
+		return flt(inr(new) - inr(old), 2) if key == "sales_today" else new - old
+
 	def test_only_confirmed_checkouts_are_transactions(self):
 		sale = self.sale()
 		frappe.set_user(CASHIER)
@@ -40,28 +57,28 @@ class TestDashboardFigures(SanvidhiTestCase):
 		frappe.set_user("Administrator")
 
 		d = dashboard_service.get_dashboard()
-		self.assertEqual(d["kpis"]["transactions_today"], 1)
-		self.assertEqual(d["kpis"]["completed_today"], 1)
-		self.assertEqual(d["local"]["transactions_today"], 1)
+		self.assertEqual(self.added(d, "transactions_today"), 1)
+		self.assertEqual(self.added(d, "completed_today"), 1)
+		self.assertEqual(d["local"]["transactions_today"] - self.before["local"]["transactions_today"], 1)
 		self.assertEqual(self.txn(sale.name).status, "Completed")
 
 	def test_sales_dated_by_invoice_submission(self):
 		sale = self.sale()
 		grand = flt(frappe.db.get_value(BATCH, batches(sale.name)[0], "rounded_total"))
 		d = dashboard_service.get_dashboard()
-		self.assertEqual(d["kpis"]["sales_today"], [{"currency": "INR", "amount": grand}])
-		self.assertEqual(d["kpis"]["invoices_today"], 1)
+		self.assertEqual(self.added(d, "sales_today"), grand)
+		self.assertEqual(self.added(d, "invoices_today"), 1)
 
 		# The same invoice submitted yesterday is yesterday's sale, even though the cart is from today.
-		yesterday = add_days(getdate(today()), -1)
+		yesterday = self.yesterday
 		frappe.db.set_value(BATCH, batches(sale.name)[0], "submitted_on", add_to_date(yesterday, hours=23, minutes=59), update_modified=False)
 		frappe.db.set_value(TXN, sale.name, "confirmed_on", add_to_date(yesterday, hours=23, minutes=58), update_modified=False)
 		d = dashboard_service.get_dashboard()
-		self.assertEqual(d["kpis"]["sales_today"], [])
-		self.assertEqual(d["kpis"]["transactions_today"], 0)
+		self.assertEqual(d["kpis"]["sales_today"], self.before["kpis"]["sales_today"])
+		self.assertEqual(self.added(d, "transactions_today"), 0)
 		d_yesterday = dashboard_service.get_dashboard(day=yesterday)
-		self.assertEqual(d_yesterday["kpis"]["sales_today"], [{"currency": "INR", "amount": grand}])
-		self.assertEqual(d_yesterday["kpis"]["transactions_today"], 1)
+		self.assertEqual(self.added(d_yesterday, "sales_today", self.before_yesterday), grand)
+		self.assertEqual(self.added(d_yesterday, "transactions_today", self.before_yesterday), 1)
 
 	def test_cart_created_yesterday_confirmed_today_counts_today(self):
 		frappe.set_user(CASHIER)
@@ -71,14 +88,14 @@ class TestDashboardFigures(SanvidhiTestCase):
 		frappe.set_user(CASHIER)
 		self.checkout(txn.name)
 		frappe.set_user("Administrator")
-		self.assertEqual(dashboard_service.get_dashboard()["kpis"]["transactions_today"], 1)
+		self.assertEqual(self.added(dashboard_service.get_dashboard(), "transactions_today"), 1)
 
 	def test_credit_notes_reduce_net_sales(self):
 		sale = self.sale(lines=[{"site_connection": ASFSL, "item_code": "SEED-001", "qty": 2}])
 		line = sale.items[0]
 		ret = return_service.create_return(sale.name, [{"original_item": line.name, "qty": 1}])
 		preview = checkout_service.prepare(ret.name)
-		checkout_service.confirm(ret.name, preview["preview_hash"])
+		confirm(ret.name, preview["preview_hash"])
 
 		sale_total = flt(frappe.get_value(BATCH, {"transaction": sale.name}, "rounded_total"))
 		credit_total = flt(frappe.get_value(BATCH, {"transaction": ret.name}, "rounded_total"))
@@ -89,8 +106,8 @@ class TestDashboardFigures(SanvidhiTestCase):
 		self.assertEqual(site["sales"], sale_total)
 		self.assertEqual(site["returns"], credit_total)
 		self.assertEqual(site["net"], flt(sale_total + credit_total, 2))
-		self.assertEqual(d["kpis"]["sales_today"], [{"currency": "INR", "amount": flt(sale_total + credit_total, 2)}])
-		self.assertLess(d["kpis"]["sales_today"][0]["amount"], sale_total)
+		self.assertEqual(self.added(d, "sales_today"), flt(sale_total + credit_total, 2))
+		self.assertLess(self.added(d, "sales_today"), sale_total)
 
 	def test_partial_checkout_and_recovery_counts(self):
 		self.sai.fail("frappe.client.submit", "error417")
@@ -98,11 +115,11 @@ class TestDashboardFigures(SanvidhiTestCase):
 		self.checkout(txn.name)
 		self.assertEqual(self.txn(txn.name).status, "Partially Completed")
 
-		k = dashboard_service.get_dashboard()["kpis"]
-		self.assertEqual(k["partially_completed"], 1)
-		self.assertEqual(k["pending_recovery"], 1)
-		self.assertGreaterEqual(k["failed_operations_today"], 1)
-		self.assertEqual(k["invoices_today"], 1)  # only ASFSL invoiced
+		d = dashboard_service.get_dashboard()
+		self.assertEqual(self.added(d, "partially_completed"), 1)
+		self.assertEqual(self.added(d, "pending_recovery"), 1)
+		self.assertGreaterEqual(self.added(d, "failed_operations_today"), 1)
+		self.assertEqual(self.added(d, "invoices_today"), 1)  # only ASFSL invoiced
 
 	def test_cashier_sees_only_own_figures(self):
 		self.sale(user=CASHIER)
@@ -119,7 +136,7 @@ class TestDashboardFigures(SanvidhiTestCase):
 		frappe.set_user(AUDITOR)
 		everyone = pos.get_dashboard()
 		self.assertEqual(everyone["scope"], "all")
-		self.assertEqual(everyone["kpis"]["transactions_today"], 2)
+		self.assertEqual(self.added(everyone, "transactions_today"), 2)
 		# A development site may have its own businesses next to the two fake ones.
 		enabled = {"enabled": 1}
 		self.assertEqual(everyone["kpis"]["businesses_enabled"], frappe.db.count("Sanvidhi Site Connection", enabled))

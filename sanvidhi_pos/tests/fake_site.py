@@ -131,7 +131,19 @@ class FakeSite:
 			"UOM Conversion Detail": [],
 			"Customer": [],
 			"Sales Invoice": [],
+			"Mode of Payment": [
+				{"name": "Cash", "type": "Cash", "enabled": 1, "accounts": [{"company": company, "default_account": "Cash - AST"}]},
+				{"name": "UPI", "type": "Bank", "enabled": 1, "accounts": [{"company": "Other Company", "default_account": "Bank - OTHER"}]},
+			],
+			"Account": [self._account(*a) for a in (
+				("Cash - AST", "Cash"), ("UPI Clearing - AST", "Bank"), ("HDFC - AST", "Bank"), ("USD Bank - AST", "Bank", {"account_currency": "USD"}),
+				("Bank Accounts - AST", "Bank", {"is_group": 1}), ("Old Bank - AST", "Bank", {"disabled": 1}),
+				("Bank - OTHER", "Bank", {"company": "Other Company"}), ("Sales - AST", "Income Account"))],
 		}
+
+	def _account(self, name: str, account_type: str, extra: dict | None = None) -> dict:
+		return {"name": name, "account_type": account_type, "company": self.company, "is_group": 0, "disabled": 0,
+			"account_currency": self.currency, **(extra or {})}
 
 	# ------------------------------------------------------------------ test data helpers
 

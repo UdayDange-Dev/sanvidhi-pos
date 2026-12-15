@@ -7,8 +7,9 @@ from frappe.model.document import Document
 from frappe.utils import cint, now_datetime
 from frappe.utils.password import remove_encrypted_password
 
+from sanvidhi_pos.integrations import payment_accounts
 from sanvidhi_pos.utils.audit import log_operation
-from sanvidhi_pos.utils.exceptions import SanvidhiPOSError
+from sanvidhi_pos.utils.exceptions import RemoteSiteError, SanvidhiPOSError
 from sanvidhi_pos.utils.permissions import ADMIN_ROLES, require_roles
 from sanvidhi_pos.utils.validators import check_destination, validate_site_code
 
@@ -42,6 +43,40 @@ class SanvidhiSiteConnection(Document):
 			self.connection_status = "Not Tested"
 			self.verified_host = None
 			self.last_test_message = _("Configuration changed. Run Test Connection.") if not self.is_new() else None
+
+		self._check_payment_accounts()
+
+	def _check_payment_accounts(self):
+		"""Changed accounts are checked on the business site before they are saved. Without a tested
+		connection they stay "Not Checked" until Test Connection. The result columns are never client input."""
+		previous = self.get_doc_before_save()
+		before = {r.mode_of_payment: r for r in (previous.payment_accounts if previous else [])}
+		seen, changed = set(), []
+		for row in self.payment_accounts:
+			row.remote_mode_of_payment = (row.remote_mode_of_payment or "").strip()
+			row.remote_account = (row.remote_account or "").strip()
+			if row.mode_of_payment in seen:
+				frappe.throw(_("Row {0}: payment method {1} is listed twice.").format(row.idx, row.mode_of_payment))
+			seen.add(row.mode_of_payment)
+			old = before.get(row.mode_of_payment)
+			if old and not self.has_value_changed("company") and (old.remote_mode_of_payment, old.remote_account) == (
+				row.remote_mode_of_payment, row.remote_account):
+				row.update({f: old.get(f) for f in ("check_status", "check_message", "checked_on")})
+			else:
+				row.update({"check_status": "Not Checked", "check_message": None, "checked_on": None})
+				changed.append(row)
+		if not changed or self.connection_status != "Connected":
+			return
+		try:
+			problems = payment_accounts.check_rows(self, changed)
+		except RemoteSiteError as e:
+			frappe.msgprint(_("The payment accounts could not be checked: {0} Run Test Connection later.").format(e), indicator="orange")
+			return
+		wrong = [f"{mode}: {problem}" for mode, problem in problems.items() if problem]
+		if wrong:
+			frappe.throw("<br>".join(frappe.utils.escape_html(w) for w in wrong), title=_("Payment account not valid"))
+		for row in changed:
+			row.update({"check_status": "Valid", "checked_on": now_datetime()})
 
 	def on_update(self):
 		if self._password_changed_on_save:

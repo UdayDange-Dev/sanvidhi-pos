@@ -9,7 +9,8 @@
 
 prepare  For each site in the cart: create a draft Sales Invoice there. The site prices it, applies
          its pricing rules, taxes and GST, and validates it. We read its figures back and check stock.
-confirm  The cashier accepts exactly the preview they saw (matched by hash). Duplicate clicks are
+confirm  The cashier accepts exactly the preview they saw (matched by hash), with payments equal to each
+         business's invoice; both are saved together. There are no credit sales. Duplicate clicks are
          answered with the current state. Submission runs in a background job.
 process  Each batch is submitted on its own site after reconciliation (see invoice_service).
 finalize Status is derived from the batches; nothing is called successful until every batch is.
@@ -23,7 +24,7 @@ from frappe.utils import add_to_date, flt, get_datetime, now_datetime
 
 from sanvidhi_pos.integrations.erpnext_site_client import SiteClient
 from sanvidhi_pos.integrations.site_registry import get_connection, site_names_map
-from sanvidhi_pos.services import counter_service, invoice_service
+from sanvidhi_pos.services import counter_service, invoice_service, payment_service
 from sanvidhi_pos.services.customer_service import resolve_remote_customer
 from sanvidhi_pos.services.product_service import live_stock
 from sanvidhi_pos.utils.audit import log_operation
@@ -204,6 +205,7 @@ def build_preview(txn) -> dict:
 		"expires_at": expires_at,
 		"sites": sites,
 		"totals_by_currency": totals,
+		"payments": payment_service.payment_rows(txn),
 	}
 
 
@@ -211,7 +213,7 @@ def build_preview(txn) -> dict:
 
 
 @guarded
-def confirm(transaction: str, preview_hash_value: str, request_id: str | None = None) -> dict:
+def confirm(transaction: str, preview_hash_value: str, request_id: str | None = None, payments=None) -> dict:
 	txn = _lock_txn(transaction)
 	require_transaction_access(txn, write=True)
 
@@ -229,6 +231,8 @@ def confirm(transaction: str, preview_hash_value: str, request_id: str | None = 
 	batches = invoice_service.batches_of(txn.name)
 	if not batches or any(b.status != "Draft Created" for b in batches):
 		raise InvalidStateError(_("Every business site must have a prepared invoice before confirming."))
+	if not txn.is_return:
+		payment_service.apply_confirmed(txn, payments)
 	for b in batches:
 		b.confirmed_grand_total = b.grand_total
 		b.save(ignore_permissions=True)

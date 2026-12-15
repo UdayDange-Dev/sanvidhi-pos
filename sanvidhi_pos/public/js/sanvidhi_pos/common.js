@@ -31,6 +31,12 @@
 		"Pending Review": "orange",
 		Reviewed: "green",
 		"Not Tested": "gray",
+		Recorded: "blue",
+		Settled: "green",
+		"Partly Settled": "blue",
+		"Not Recorded": "gray",
+		"Not Posted": "gray",
+		Posted: "green",
 	};
 
 	function call(method, args, opts = {}) {
@@ -264,7 +270,7 @@
 		const payments = (r.payments || []).length
 			? `<div class="spos-r-payments">${(r.payments || [])
 					.map((p) => `<div><span>${esc(p.mode_of_payment)}${p.reference_no ? " · " + esc(p.reference_no) : ""}</span><span>${money(p.amount)}</span></div>`)
-					.join("")}<div class="spos-r-muted">${__("Payment recorded at the counter. Settlement between businesses is not performed by Sanvidhi POS.")}</div></div>`
+					.join("")}<div class="spos-r-muted">${__("Payment recorded at the counter.")}</div></div>`
 			: "";
 		return `
 		<div class="spos-receipt">

@@ -25,6 +25,9 @@ OTHER_CASHIER = "spos-cashier2@example.test"
 AUDITOR = "spos-auditor@example.test"
 MANAGER = "spos-manager@example.test"
 NOBODY = "spos-nobody@example.test"
+CASH = "SPOS Test Cash"
+UPI = "SPOS Test UPI"
+CARD = "SPOS Test Card"
 
 
 class SanvidhiTestCase(IntegrationTestCase):
@@ -64,6 +67,11 @@ class SanvidhiTestCase(IntegrationTestCase):
 		settings.trusted_hosts = []
 		settings.allow_insecure_http_for_trusted_hosts = 0
 		settings.draft_expiry_minutes = 30
+		settings.set("payment_methods", [])
+		for mode, kind in (("Cash", "Cash"), (CASH, "Cash"), (UPI, "Phone"), (CARD, "Bank")):
+			if not frappe.db.exists("Mode of Payment", mode):
+				frappe.get_doc({"doctype": "Mode of Payment", "mode_of_payment": mode, "type": kind, "enabled": 1}).insert(ignore_permissions=True)
+			settings.append("payment_methods", {"mode_of_payment": mode, "enabled": 1, "require_reference": 0})
 		settings.save(ignore_permissions=True)
 
 		self.customer = make_customer(CUSTOMER_NAME)
@@ -108,10 +116,21 @@ class SanvidhiTestCase(IntegrationTestCase):
 
 		preview = checkout_service.prepare(txn_name)
 		assert preview["ready"], preview
-		return checkout_service.confirm(txn_name, preview["preview_hash"], request_id=frappe.generate_hash(length=12))
+		return confirm(txn_name, preview["preview_hash"], request_id=frappe.generate_hash(length=12))
 
 	def txn(self, name):
 		return frappe.get_doc("Sanvidhi POS Transaction", name)
+
+
+def confirm(name: str, preview_hash: str, request_id: str | None = None, payments=None) -> dict:
+	"""Confirm a checkout. A sale without payments is paid in full by UPI, which leaves the drawer alone."""
+	from sanvidhi_pos.services import checkout_service, payment_service
+
+	txn = frappe.get_doc("Sanvidhi POS Transaction", name)
+	if payments is None and not txn.is_return and not txn.payments and txn.status == "Pending":
+		payments = [{"mode_of_payment": UPI, "amount": d["amount"], "intended_site": site}
+			for site, d in payment_service.amounts_due(txn).items() if d["amount"]]
+	return checkout_service.confirm(name, preview_hash, request_id, payments)
 
 
 def make_customer(customer_name: str) -> str:

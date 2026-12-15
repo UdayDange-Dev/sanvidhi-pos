@@ -50,6 +50,8 @@ PAYMENT = "Sanvidhi POS Payment"
 # then failed or was cancelled is reported separately (it was normally handed back) and not counted.
 COUNTED_SALE_STATUSES = ("Processing", "Completed", "Partially Completed")
 COUNTED_REFUND_STATUSES = ("Completed", "Partially Completed")
+# Payment attempts that brought no money (see payment_service).
+NOT_RECEIVED = ("Pending", "Failed")
 BLOCKING_STATUSES = ("Pending", "Processing")
 MAX_AMOUNT = 10**9
 
@@ -123,16 +125,16 @@ def session_for_payment(txn, user: str | None = None) -> str | None:
 	if txn.terminal:
 		mine = open_sessions(txn.terminal, user)
 		if mine:
-			return _hold_open(mine[0])
+			return hold_open(mine[0])
 		if is_manager(user):
 			on_terminal = open_sessions(txn.terminal)
 			if len(on_terminal) == 1:
-				return _hold_open(on_terminal[0])
+				return hold_open(on_terminal[0])
 	mine_anywhere = open_sessions(cashier=user)
-	return _hold_open(mine_anywhere[0]) if len(mine_anywhere) == 1 else None
+	return hold_open(mine_anywhere[0]) if len(mine_anywhere) == 1 else None
 
 
-def _hold_open(session: str) -> str:
+def hold_open(session: str) -> str:
 	"""Keep the session open until the caller commits: `close_session` waits on the same row, so a payment
 	or a confirmed checkout is either in its figures or refused, never added to a drawer being closed."""
 	if frappe.db.get_value(SESSION, session, "status", for_update=True) != "Open":
@@ -152,7 +154,7 @@ def require_checkout_session(txn, hold: bool = False) -> str | None:
 	session = active_session(txn.terminal) if txn.terminal else None
 	if required and not session:
 		raise InvalidStateError(_("Open POS counter {0} (opening cash) before checking out.").format(txn.terminal))
-	return _hold_open(session) if session and hold else session
+	return hold_open(session) if session and hold else session
 
 
 def _get_session(name: str, *, for_update=False):
@@ -194,6 +196,7 @@ def compute(session_name: str) -> dict:
 			T.name.as_("transaction"), T.status, T.is_return, T.customer_name)
 		.where(P.counter_session == session_name)
 		.where(P.parenttype == TXN)
+		.where(P.status.notin(NOT_RECEIVED))
 		.orderby(P.recorded_on)
 	).run(as_dict=True)
 
@@ -450,6 +453,8 @@ def session_view(name: str) -> dict:
 		"cash_by_business": [r.as_dict() for r in doc.cash_by_business],
 		"post_close_adjustments": flt(doc.post_close_adjustments),
 		"uncounted": figures["uncounted"],
+		# Cash of a checkout that failed before the closing and was completed by a retry after it.
+		"late_cash": flt((figures["cash_sales"] - figures["cash_refunds"]) - (flt(doc.cash_sales) - flt(doc.cash_refunds)), 2),
 		"blocking_transactions": [],
 		"blocking_checkouts": [],
 		"currency": doc.currency,
@@ -460,7 +465,7 @@ def session_view(name: str) -> dict:
 		frappe.qb.from_(P).join(T).on(P.parent == T.name)
 		.select(P.mode_of_payment, P.amount, P.is_cash, P.intended_site, P.reference_no, P.recorded_by, P.recorded_on,
 			T.name.as_("transaction"), T.status, T.is_return, T.customer_name)
-		.where(P.counter_session == doc.name).where(P.parenttype == TXN).orderby(P.recorded_on)
+		.where(P.counter_session == doc.name).where(P.parenttype == TXN).where(P.status.notin(NOT_RECEIVED)).orderby(P.recorded_on)
 	).run(as_dict=True)
 	movements = frappe.get_all(MOVEMENT, filters={"counter_session": doc.name, "docstatus": 1},
 		fields=["name", "movement_type", "amount", "posting_datetime", "recorded_by", "approved_by", "reason", "reference_no", "notes", "after_closing"],

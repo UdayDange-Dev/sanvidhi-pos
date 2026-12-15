@@ -57,9 +57,11 @@ class TestTransactionPaging(SanvidhiTestCase):
 		self.assertEqual(len({r.name for r in rows}), total)
 
 	def test_empty_result_and_page_past_the_end(self):
-		self.carts(2)
-		self.assertEqual(transactions_api.search_transactions(status="Completed"), {"rows": [], "has_more": False})
-		self.assertEqual(transactions_api.search_transactions(status="Draft", start=10, page_length=2), {"rows": [], "has_more": False})
+		names = self.carts(2)
+		past = frappe.db.count("Sanvidhi POS Transaction", {"status": "Draft"}) + 8
+		# The cart exists, but not with this status.
+		self.assertEqual(transactions_api.search_transactions(status="Completed", query=names[0]), {"rows": [], "has_more": False})
+		self.assertEqual(transactions_api.search_transactions(status="Draft", start=past, page_length=2), {"rows": [], "has_more": False})
 
 	def test_filters_apply_before_paging(self):
 		names = self.carts(3)
@@ -108,6 +110,9 @@ class TestRecoveryAndReturnPaging(SanvidhiTestCase):
 			transactions_api.recovery_queue(section="batches")
 
 	def test_returnable_sales_are_paged_and_searchable(self):
+		frappe.set_user(MANAGER)
+		own = [r.name for r in walk(lambda s, n: returns_api.find_sales(start=s, page_length=n), 50)[1]]  # real sales on the site
+		frappe.set_user("Administrator")
 		names = []
 		for _ in range(3):
 			txn = self.mixed_cart()
@@ -116,8 +121,9 @@ class TestRecoveryAndReturnPaging(SanvidhiTestCase):
 		self.cart([{"site_connection": ASFSL, "item_code": "SEED-001", "qty": 1}])  # a draft is never returnable
 		frappe.set_user(MANAGER)
 		pages, rows = walk(lambda s, n: returns_api.find_sales(start=s, page_length=n), 2)
-		self.assertEqual(pages, [2, 1])
-		self.assertEqual([r.name for r in rows], list(reversed(names)))
+		total = len(own) + 3
+		self.assertEqual(pages, [2] * (total // 2) + [1] * (total % 2))
+		self.assertEqual([r.name for r in rows], list(reversed(names)) + own)
 		found = returns_api.find_sales(query=names[0])
 		self.assertEqual(([r.name for r in found["rows"]], found["has_more"]), ([names[0]], False))
 		self.assertEqual(returns_api.find_sales(query="no-such-sale"), {"rows": [], "has_more": False})

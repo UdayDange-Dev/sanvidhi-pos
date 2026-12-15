@@ -8,6 +8,7 @@ from frappe import _
 
 from sanvidhi_pos.services import counter_service
 from sanvidhi_pos.utils import denominations as cash_count
+from sanvidhi_pos.utils import payment_methods as methods
 from sanvidhi_pos.utils.permissions import SELL_ROLES, can_use_profile, require_roles
 
 
@@ -34,10 +35,9 @@ def get_terminal_session(terminal: str) -> dict:
 
 @frappe.whitelist(methods=["GET"])
 def payment_modes() -> list[dict]:
-	"""Enabled modes of payment and whether each is drawer cash (ERPNext Mode of Payment type)."""
+	"""The payment methods of POS Settings, in order; `is_cash` from the ERPNext Mode of Payment type."""
 	require_roles(SELL_ROLES)
-	return [{"name": m.name, "type": m.type, "is_cash": m.type == "Cash"}
-		for m in frappe.get_all("Mode of Payment", filters={"enabled": 1}, fields=["name", "type"], order_by="name asc")]
+	return methods.active()
 
 
 @frappe.whitelist(methods=["GET"])

@@ -16,7 +16,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 
 from sanvidhi_pos.integrations.erpnext_site_client import CONNECT_TIMEOUT
 from sanvidhi_pos.services import checkout_service
-from sanvidhi_pos.tests.utils import SanvidhiTestCase
+from sanvidhi_pos.tests.utils import SanvidhiTestCase, confirm
 from sanvidhi_pos.utils import audit, locks
 from sanvidhi_pos.utils.locks import TransactionBusyError, TransactionLockLost, heartbeat, is_guarded, transaction_guard
 
@@ -227,6 +227,6 @@ class TestLockHeartbeat(SanvidhiTestCase):
 		preview = checkout_service.prepare(txn.name)
 		self.assertTrue(preview["ready"])
 		self.assertEqual(self.drafts(), (1, 1))  # the earlier drafts were found by key and replaced
-		status = checkout_service.confirm(txn.name, preview["preview_hash"], request_id="after-crash")
+		status = confirm(txn.name, preview["preview_hash"], request_id="after-crash")
 		self.assertEqual(status["status"], "Completed")
 		self.assertEqual((len(self.asfsl.invoices(docstatus=1)), len(self.sai.invoices(docstatus=1))), (1, 1))

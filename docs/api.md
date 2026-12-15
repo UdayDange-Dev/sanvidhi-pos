@@ -62,18 +62,20 @@ overlap or skip a row.
 | `discard_cart(transaction)` | POST | SELL + owner | Cancel a Draft. |
 | `prepare_checkout(transaction)` | POST | SELL + owner | Create/refresh remote drafts; returns the preview with `preview_hash`, `ready`, per-site totals, warnings, errors. |
 | `get_preview(transaction)` | GET | SELL + owner | The current preview. |
-| `confirm_checkout(transaction, preview_hash, request_id?)` | POST | SELL + owner | Accept the preview and start submission. Idempotent per `request_id`. |
+| `confirm_checkout(transaction, preview_hash, request_id?, payments?)` | POST | SELL + owner | Accept the preview with its payments (each business paid exactly) and start submission. Without `payments`, the saved ones are used. Idempotent per `request_id`. |
 | `back_to_cart(transaction)` | POST | SELL + owner | Leave the preview; remote drafts are deleted. |
 | `cancel_transaction(transaction)` | POST | SELL + owner | Cancel a Draft/Pending transaction (deletes remote drafts). Submitted invoices are never cancelled. |
 | `get_status(transaction)` | GET | VIEW + access | Status of the transaction and every batch. |
-| `record_payments(transaction, payments)` | POST | SELL + owner | Record received payments (`[{mode_of_payment, amount, reference_no?, intended_site?}]`), or refunds on a completed return (capped at the credit-note total). Cash rows are tied to the open counter session. Not settled, not sent anywhere. |
+| `record_payments(transaction, payments)` | POST | SELL + owner | Replace payments: saved during the review, corrected after the sale (must add up), or refunds on a completed return. `[{mode_of_payment, amount, reference_no?, intended_site, status?}]`, `status` Recorded, Pending or Failed. |
+| `duplicate_references(transaction, payments)` | GET | SELL + owner | Transaction IDs already recorded for the same method (warning only). |
 
 ## `api.transactions`
 
 | Endpoint | Method | Roles | Purpose |
 |---|---|---|---|
 | `search_transactions(query?, status?, from_date?, to_date?, is_return?, start=0, page_length=50)` | GET | VIEW | Paged `{rows, has_more}`. Cashiers see their own; managers and auditors all. |
-| `get_transaction(transaction)` | GET | VIEW + access | Details, batches, payments, `can_retry`, `can_return`, `can_release` (a Pending checkout this user may return to the cart or cancel); audit log for managers/auditors. |
+| `get_transaction(transaction)` | GET | VIEW + access | Details, batches, payments, `due` per business, `can_settle`, `can_retry`, `can_return`, `can_release` (a Pending checkout this user may return to the cart or cancel); audit log for managers/auditors. |
+| `settle_payment(transaction, payment, reference?, settled_on?)` | POST | MANAGE | Mark one recorded payment as settled. Cash needs a closed, reviewed session; others a reference. |
 | `get_receipt(transaction)` | GET | VIEW + access | Consolidated receipt data. |
 | `retry_failed(transaction)` | POST | MANAGE | Retry only the non-submitted batches (reconciling first). |
 | `recovery_queue(section?, start=0, page_length=50)` | GET | MANAGE + Auditor | Without `section`: `can_retry` and the first page of both lists: `batches` (Failed / Submitting) and `transactions` (Partially Completed / Failed / Processing), each with `<list>_more` and `<list>_total`. With `section` = `batches` or `transactions`: that list's page as `{rows, has_more, total}`. |

@@ -60,10 +60,12 @@ def get_preview(transaction: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def confirm_checkout(transaction: str, preview_hash: str, request_id: str | None = None) -> dict:
+def confirm_checkout(transaction: str, preview_hash: str, request_id: str | None = None, payments=None) -> dict:
+	"""`payments` (sales): what was received, per business; each business must be paid exactly. Left out, the
+	payments saved during the review are used."""
 	require_roles(SELL_ROLES)
 	with remote_errors():
-		return checkout_service.confirm(transaction, preview_hash, request_id)
+		return checkout_service.confirm(transaction, preview_hash, request_id, None if payments is None else parse_list(payments))
 
 
 @frappe.whitelist(methods=["POST"])
@@ -88,8 +90,16 @@ def get_status(transaction: str) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def record_payments(transaction: str, payments=None) -> dict:
-	"""Record what the customer paid. Informational only: nothing is settled or sent to any site."""
+	"""Save or correct payments, or (on a return) refunds. Nothing is settled or sent to any site."""
 	require_roles(SELL_ROLES)
 	txn = _txn(transaction, write=True)
 	rows = payment_service.record_payments(txn, parse_list(payments))
 	return {"payment_status": txn.payment_status, "payments": rows}
+
+
+@frappe.whitelist(methods=["GET"])
+def duplicate_references(transaction: str, payments=None) -> list[dict]:
+	"""Transaction IDs already recorded for the same payment method. The cashier is warned, not stopped."""
+	require_roles(SELL_ROLES)
+	_txn(transaction, write=True)
+	return payment_service.duplicate_references(transaction, parse_list(payments))

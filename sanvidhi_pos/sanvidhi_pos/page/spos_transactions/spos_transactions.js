@@ -144,7 +144,7 @@ class SposTransactions {
 			this.page.set_primary_action(__("Receipt"), () => S.show_receipt(name));
 		}
 		this.page.remove_inner_button(__("Record refund"));
-		this.page.remove_inner_button(__("Record payment"));
+		this.page.remove_inner_button(__("Correct payments"));
 		this.page.remove_inner_button(__("Return to cart"));
 		this.page.remove_inner_button(__("Cancel checkout"));
 		if (data.can_release) {
@@ -165,13 +165,13 @@ class SposTransactions {
 				"checkout.cancel_transaction", __("Checkout cancelled."));
 		}
 		if (data.can_record_payment) {
-			this.page.add_inner_button(t.is_return ? __("Record refund") : __("Record payment"), async () => {
+			this.page.add_inner_button(t.is_return ? __("Record refund") : __("Correct payments"), async () => {
 				const ok = await S.counter.payment_dialog({
 					transaction: name,
 					is_return: !!t.is_return,
-					amount: t.invoice_total,
-					sites: (data.status.batches || []).filter((b) => b.status === "Submitted").map((b) => ({ site_connection: b.site_connection, site_name: b.site_name })),
+					due: data.due,
 					existing: data.payments,
+					submit: (payments) => S.call("checkout.record_payments", { transaction: name, payments }, { freeze: true }),
 				});
 				if (ok) this.show(name);
 			});
@@ -208,13 +208,15 @@ class SposTransactions {
 			: "";
 		const payments = data.payments.length
 			? S.table({
-				cols: [{ label: __("Mode") }, { label: __("Business") }, { label: __("Reference") }, { label: __("Amount"), cls: "text-right" }, { label: __("Status") }],
+				cols: [{ label: __("Method") }, { label: __("Business") }, { label: __("Transaction ID") }, { label: __("Amount"), cls: "text-right" }, { label: __("Status") }],
+				min: 560,
 				rows: data.payments.map((p) => [
 					`${S.esc(p.mode_of_payment)}<div class="spos-muted">${p.is_cash ? __("Drawer cash") : __("Not drawer cash")}${p.counter_session ? " · " + S.esc(p.counter_session) : ""}</div>`,
 					p.intended_site ? S.site_badge(p.intended_site, p.intended_site) : `<span class="spos-muted">${__("Not allocated")}</span>`,
 					S.text(p.reference_no),
 					S.money(t.is_return ? -p.amount : p.amount, t.currency),
-					`<span class="spos-muted">${S.esc(__(p.status))}</span>`,
+					`${S.indicator(p.status)}<div class="spos-muted">${p.settled_on ? __("{0} · {1}", [S.esc(frappe.datetime.str_to_user(p.settled_on)), S.esc(p.settlement_reference || "")]) : __("ERPNext: {0}", [S.esc(__(p.posting_status))])}</div>
+						${data.can_settle && p.status === "Recorded" ? `<button type="button" class="btn btn-default btn-xs spos-settle" data-payment="${S.esc(p.name)}">${__("Mark as settled")}</button>` : ""}`,
 				]),
 			})
 			: `<div class="spos-muted">${__("No payment recorded.")}</div>`;
@@ -251,11 +253,15 @@ class SposTransactions {
 				<div>${S.panel({ title: __("Invoices by business"), count: batches.length, body: sites_html })}${cart_html}</div>
 				<div>
 					${S.panel({ title: __("Details"), body: details })}
-					${S.panel({ title: __("Payments"), body: `${payments}<div class="spos-note">${__("Recorded only. Settlement between businesses is not performed.")}</div>` })}
+					${S.panel({ title: __("Payments"), body: `${payments}<div class="spos-note">${__("Recorded means received at the counter. Settled means a manager verified the money. Posting to the business's ERPNext is separate.")}</div>` })}
 					${t.is_return ? "" : S.panel({ title: __("Returns"), body: `${returns}${data.can_return ? `<div class="spos-panel-foot"><button class="btn btn-default btn-sm spos-new-return">${__("Return items")}</button></div>` : ""}` })}
 				</div>
 			</div>
 			${log}</div>`);
+		this.$detail.find(".spos-settle").on("click", async (e) => {
+			const p = data.payments.find((x) => x.name === $(e.currentTarget).attr("data-payment"));
+			if (await S.counter.settle_dialog(name, p, (data.due.find((x) => x.site_connection === p.intended_site) || {}).currency || t.currency)) this.show(name);
+		});
 		this.$detail.find(".spos-new-return").on("click", () => frappe.set_route("spos-returns", name));
 	}
 }

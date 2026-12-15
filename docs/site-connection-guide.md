@@ -100,3 +100,9 @@ and this is re-checked on every request.
 To allow one, a Sanvidhi POS Administrator adds it to **Sanvidhi POS Settings → Trusted Hosts**.
 Plain `http://` is additionally accepted for trusted hosts only when
 *Allow plain HTTP for trusted hosts* is on **and** the POS site runs in developer mode. Never enable this in production.
+
+## Payment accounts (optional)
+
+After the connection works, *Actions → Set Payment Accounts* maps each payment method to a Mode of Payment and an
+account of this business. The integration user needs read access to **Account** and **Mode of Payment**
+(*Accounts User* has both). Nothing is posted to these accounts yet; see [payments.md](payments.md).

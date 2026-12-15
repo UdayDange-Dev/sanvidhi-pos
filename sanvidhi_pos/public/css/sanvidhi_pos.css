@@ -389,6 +389,19 @@ div.spos-count { container-type: inline-size; }
 .spos-count-error { margin-top: 6px; min-height: 1em; }
 .spos-close-summary tr.is-total td { font-size: 15px; border-top: 2px solid var(--border-color); }
 .spos-close-summary td.text-right { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.spos-pay-row { display: grid; grid-template-columns: minmax(120px, 1.2fr) minmax(90px, 1fr) minmax(130px, 1.6fr) minmax(104px, 1fr) 36px; gap: 8px; margin-bottom: 8px; align-items: center; }
+.spos-pay-row .form-control { height: 36px; min-width: 0; }
+.spos-pay-row select.form-control { appearance: auto; }
+.spos-pay-row.is-failed [data-f="amount"] { text-decoration: line-through; color: var(--text-muted); }
+.spos-pay-remove { width: 36px; height: 36px; padding: 0; font-size: 18px; line-height: 1; }
+.spos-pay-problem { min-height: 20px; }
+@media (max-width: 640px) {
+	.spos-pay-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; padding-bottom: 10px; border-bottom: 1px solid var(--border-color); }
+	.spos-pay-row .form-control, .spos-pay-remove { height: 44px; }
+	.spos-pay-row [data-f="ref"] { grid-column: 1; grid-row: 2; }
+	.spos-pay-row [data-f="status"] { grid-column: 2; grid-row: 2; }
+	.spos-pay-remove { width: 44px; grid-column: 3; grid-row: 1; }
+}
 .spos-count-views { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-top: 16px; }
 .spos-count-view h6 { margin-bottom: 6px; }
 @media (max-width: 991px) {

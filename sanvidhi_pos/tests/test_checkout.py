@@ -7,7 +7,7 @@ import frappe
 
 from sanvidhi_pos.services import checkout_service, invoice_service, payment_service, retry_service
 from sanvidhi_pos.services.receipt_service import get_receipt
-from sanvidhi_pos.tests.utils import ASFSL, SAI, SanvidhiTestCase
+from sanvidhi_pos.tests.utils import ASFSL, SAI, SanvidhiTestCase, confirm
 from sanvidhi_pos.utils.exceptions import InvalidStateError, SanvidhiPOSError
 
 BATCH = "Sanvidhi Invoice Batch"
@@ -35,7 +35,7 @@ class TestCheckout(SanvidhiTestCase):
 		self.assertEqual(by_site[ASFSL]["taxes"][0]["description"], "GST 18%")
 		self.assertEqual(len(self.asfsl.invoices(docstatus=0)), 1)  # drafts only, nothing submitted yet
 
-		status = checkout_service.confirm(txn.name, preview["preview_hash"], request_id="click-1")
+		status = confirm(txn.name, preview["preview_hash"], request_id="click-1")
 		self.assertEqual(status["status"], "Completed")
 		a, s = self.asfsl.invoices(docstatus=1), self.sai.invoices(docstatus=1)
 		self.assertEqual((len(a), len(s)), (1, 1))
@@ -129,24 +129,24 @@ class TestCheckout(SanvidhiTestCase):
 		preview = checkout_service.prepare(txn.name)
 		self.assertFalse(preview["ready"])
 		with self.assertRaises(InvalidStateError):
-			checkout_service.confirm(txn.name, preview["preview_hash"] or "x")
+			confirm(txn.name, preview["preview_hash"] or "x")
 		self.assertEqual(self.asfsl.invoices(docstatus=1), [])
 
 	def test_duplicate_confirm_is_idempotent(self):
 		txn = self.mixed_cart()
 		preview = checkout_service.prepare(txn.name)
-		first = checkout_service.confirm(txn.name, preview["preview_hash"], request_id="same-click")
-		second = checkout_service.confirm(txn.name, preview["preview_hash"], request_id="same-click")
+		first = confirm(txn.name, preview["preview_hash"], request_id="same-click")
+		second = confirm(txn.name, preview["preview_hash"], request_id="same-click")
 		self.assertEqual(first["status"], second["status"])
 		self.assertEqual(len(self.asfsl.invoices(docstatus=1)), 1)
 		with self.assertRaises(InvalidStateError):
-			checkout_service.confirm(txn.name, preview["preview_hash"], request_id="another-click")
+			confirm(txn.name, preview["preview_hash"], request_id="another-click")
 
 	def test_preview_hash_must_match(self):
 		txn = self.mixed_cart()
 		checkout_service.prepare(txn.name)
 		with self.assertRaises(InvalidStateError):
-			checkout_service.confirm(txn.name, "tampered")
+			confirm(txn.name, "tampered")
 
 	def test_price_change_after_confirm_is_not_submitted(self):
 		"""If the site's total moved away from what the cashier confirmed, nothing is submitted."""
@@ -154,7 +154,7 @@ class TestCheckout(SanvidhiTestCase):
 		preview = checkout_service.prepare(txn.name)
 		self.sai.tables["Sales Invoice"].clear()  # draft vanished on the site
 		self.sai.set_price("TOOL-001", 1500)
-		status = checkout_service.confirm(txn.name, preview["preview_hash"])
+		status = confirm(txn.name, preview["preview_hash"])
 		self.assertEqual(status["status"], "Failed")
 		self.assertEqual(status["batches"][0]["error_type"], "Total Changed")
 		self.assertEqual(self.sai.invoices(docstatus=1), [])
@@ -203,7 +203,7 @@ class TestCheckout(SanvidhiTestCase):
 		try:
 			original = checkout_service.enqueue_processing
 			checkout_service.enqueue_processing = lambda name: None  # the worker "crashed"
-			checkout_service.confirm(txn.name, preview["preview_hash"])
+			confirm(txn.name, preview["preview_hash"])
 		finally:
 			checkout_service.enqueue_processing = original
 			frappe.flags.in_test = frappe.flags.in_test_backup
@@ -227,17 +227,10 @@ class TestPayments(SanvidhiTestCase):
 		txn = self.mixed_cart()
 		self.checkout(txn.name)
 		doc = self.txn(txn.name)
-		rows = payment_service.record_payments(doc, [{"mode_of_payment": "Cash", "amount": 2820}])
-		self.assertEqual(doc.payment_status, "Recorded (Not Settled)")
-		self.assertEqual(rows[0]["status"], "Recorded (Not Settled)")
+		self.assertEqual((doc.payment_status, {p.status for p in doc.payments}), ("Recorded", {"Recorded"}))
 		# Nothing was sent to any site: no Payment Entry, invoices stay outstanding.
 		self.assertFalse([c for c in self.asfsl.calls + self.sai.calls if "Payment" in c[0]])
 		self.assertTrue(all(i["outstanding_amount"] for i in self.asfsl.invoices(docstatus=1)))
-
-	def test_settlement_not_implemented(self):
-		with self.assertRaises(NotImplementedError):
-			payment_service.SettlementProvider().settle(None, [])
-		self.assertEqual(payment_service.SETTLEMENT_PROVIDERS, {})
 
 	def test_invalid_payments_refused(self):
 		txn = self.mixed_cart()

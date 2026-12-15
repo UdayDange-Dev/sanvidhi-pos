@@ -9,7 +9,7 @@ from frappe.utils import flt
 from sanvidhi_pos.services import checkout_service, counter_service, return_service
 from sanvidhi_pos.services.cart_service import save_cart
 from sanvidhi_pos.tests.test_counter import CASH, SESSION, T1, T2, UPI, CounterTestCase, counted
-from sanvidhi_pos.tests.utils import ASFSL, CASHIER, MANAGER, NOBODY, OTHER_CASHIER, PROFILE
+from sanvidhi_pos.tests.utils import ASFSL, CASHIER, MANAGER, NOBODY, OTHER_CASHIER, PROFILE, confirm
 from sanvidhi_pos.utils import denominations as cash_count
 from sanvidhi_pos.utils.exceptions import InvalidStateError, SanvidhiPOSError
 
@@ -132,7 +132,7 @@ class TestClosingCount(DenominationTestCase):
 		line = next(r for r in sale.items if r.item_code == "SEED-001")
 		ret = return_service.create_return(sale.name, [{"original_item": line.name, "qty": 1}])
 		preview = checkout_service.prepare(ret.name)
-		checkout_service.confirm(ret.name, preview["preview_hash"])
+		confirm(ret.name, preview["preview_hash"])
 		frappe.set_user(CASHIER)
 		self.pay(ret.name, [{"mode_of_payment": CASH, "amount": 18}])
 		frappe.set_user(CASHIER)
@@ -176,7 +176,7 @@ class TestClosingCount(DenominationTestCase):
 		preview = checkout_service.prepare(txn.name)
 		self.pay(txn.name, [{"mode_of_payment": CASH, "amount": 100}, {"mode_of_payment": UPI, "amount": 18}])
 		self.asfsl.fail("frappe.client.submit", "error417")
-		self.assertEqual(checkout_service.confirm(txn.name, preview["preview_hash"], request_id="f1")["status"], "Failed")
+		self.assertEqual(confirm(txn.name, preview["preview_hash"], request_id="f1")["status"], "Failed")
 		ok, _st = self.sale()
 		self.pay(ok.name, [{"mode_of_payment": UPI, "amount": 200}, {"mode_of_payment": CARD, "amount": 36}])
 		f = self.fig(s.name)

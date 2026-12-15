@@ -27,8 +27,8 @@ business's own ERPNext site**, through its REST API, and the customer gets one c
   original invoice on the original site.
 - **Cash counters** — opening float, cash in/out, cash sales and refunds, expected cash, counted cash and
   variance at closing, manager review. Drawer tracking only.
-- **Payments** — recorded but deliberately **not settled**: collection and intercompany settlement are open
-  business decisions.
+- **Payments** — Cash, UPI, cards and bank transfer, split per business and taken at confirmation; managers mark them
+  settled. Nothing is posted to a business's accounts yet ([docs/payments.md](docs/payments.md)).
 
 ## Pages
 
@@ -75,8 +75,9 @@ a running scheduler and worker.
   payments. Sanvidhi POS never sends rates or totals and never duplicates ERPNext logic.
 - **APIs only.** Remote sites are reached only through authenticated HTTPS APIs, never their databases.
 - **Configuration, not code.** No site URLs, companies, warehouses, price lists or credentials in code.
-- **Open decisions stay open.** Payment collection, settlement, cancellation and refunds are not implemented
-  until the business approves them ([list](docs/architecture.md#9-open-business-decisions-not-implemented-by-design)).
+- **Open decisions stay open.** Posting payments to a business's accounts, settlement between businesses and
+  cancellation of submitted invoices are not implemented until the business approves them
+  ([list](docs/architecture.md#9-open-business-decisions-not-implemented-by-design)).
 
 ## Security
 

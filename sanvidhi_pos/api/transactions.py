@@ -7,7 +7,7 @@ import frappe
 from frappe import _
 
 from sanvidhi_pos.api import as_int, page_args, paged, remote_errors
-from sanvidhi_pos.services import checkout_service, retry_service
+from sanvidhi_pos.services import checkout_service, payment_service, retry_service
 from sanvidhi_pos.services.receipt_service import get_receipt as _receipt
 from sanvidhi_pos.utils.permissions import (
 	AUDITOR,
@@ -55,13 +55,14 @@ def search_transactions(query: str | None = None, status: str | None = None, fro
 		fields=["name", "status", "is_return", "return_against", "customer_name", "posting_datetime", "cashier", "invoice_total",
 			"currency", "estimated_total", "sites_involved", "invoice_references", "payment_status", "return_status"],
 		order_by="creation desc, name desc", limit_start=start, limit_page_length=page_length + 1)
+	for r in rows:
+		r.payment_status = payment_service.status_label(r.payment_status)
 	return paged(rows, page_length)
 
 
 def _can_record_payment(txn) -> bool:
-	from sanvidhi_pos.services.payment_service import RECORDABLE_STATUSES, REFUNDABLE_STATUSES
-
-	if txn.status not in (REFUNDABLE_STATUSES if txn.is_return else RECORDABLE_STATUSES):
+	"""Correct the payments of a sale, or record the refunds of a return. A checkout under review is paid at the POS Counter."""
+	if txn.status not in payment_service.INVOICED_STATUSES or any(payment_service.is_locked(p) for p in txn.payments):
 		return False
 	try:
 		require_transaction_access(txn, write=True)
@@ -92,8 +93,9 @@ def get_transaction(transaction: str) -> dict:
 			"estimated_total", "total_qty", "invoice_references", "last_error", "prepared_on", "confirmed_on", "completed_on")},
 		"items": [{k: r.get(k) for k in ("name", "site_connection", "item_code", "item_name", "qty", "uom", "discount_percentage",
 			"estimated_rate", "remote_rate", "remote_amount", "returned_qty", "invoice_batch")} for r in txn.items],
-		"payments": [{k: p.get(k) for k in ("mode_of_payment", "amount", "reference_no", "intended_site", "status", "recorded_on",
-			"counter_session", "is_cash")} for p in txn.payments],
+		"payments": payment_service.payment_rows(txn),
+		"due": list(payment_service.amounts_due(txn).values()),
+		"can_settle": has_any_role(MANAGE_ROLES) and txn.status in payment_service.INVOICED_STATUSES,
 		"status": checkout_service.status_payload(txn),
 		"returns": frappe.get_all(TXN, filters={"return_against": txn.name, "is_return": 1},
 			fields=["name", "status", "posting_datetime", "invoice_references"], order_by="creation asc"),
@@ -102,6 +104,7 @@ def get_transaction(transaction: str) -> dict:
 		"can_record_payment": _can_record_payment(txn),
 		"can_release": _can_release(txn),
 	}
+	data["doc"]["payment_status"] = payment_service.status_label(txn.payment_status)
 	if has_any_role(MANAGE_ROLES | {AUDITOR}):
 		data["log"] = frappe.get_all("Sanvidhi Operation Log", filters={"transaction_ref": txn.name},
 			fields=["creation", "operation", "status", "site_connection", "http_status", "duration_ms", "message"],
@@ -112,6 +115,14 @@ def get_transaction(transaction: str) -> dict:
 @frappe.whitelist(methods=["GET"])
 def get_receipt(transaction: str) -> dict:
 	return _receipt(_txn(transaction))
+
+
+@frappe.whitelist(methods=["POST"])
+def settle_payment(transaction: str, payment: str, reference: str | None = None, settled_on: str | None = None) -> dict:
+	"""A manager confirms that a payment reached the business. Nothing is sent to any site."""
+	require_roles(MANAGE_ROLES)
+	txn = payment_service.settle(transaction, payment, reference, settled_on)
+	return {"payment_status": txn.payment_status, "payments": payment_service.payment_rows(txn)}
 
 
 @frappe.whitelist(methods=["POST"])

@@ -6,7 +6,7 @@
 import frappe
 
 from sanvidhi_pos.services import checkout_service, return_service
-from sanvidhi_pos.tests.utils import ASFSL, PROFILE, SAI, SanvidhiTestCase
+from sanvidhi_pos.tests.utils import ASFSL, PROFILE, SAI, SanvidhiTestCase, confirm
 from sanvidhi_pos.utils.exceptions import InvalidStateError, SanvidhiPOSError
 
 
@@ -30,7 +30,7 @@ class TestReturns(SanvidhiTestCase):
 		preview = checkout_service.prepare(ret.name)
 		self.assertTrue(preview["ready"], preview)
 		self.assertEqual([s["site_connection"] for s in preview["sites"]], [SAI])
-		status = checkout_service.confirm(ret.name, preview["preview_hash"])
+		status = confirm(ret.name, preview["preview_hash"])
 		self.assertEqual(status["status"], "Completed")
 
 		credit = self.sai.invoices(docstatus=1, is_return=1)

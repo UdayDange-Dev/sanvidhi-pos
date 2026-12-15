@@ -7,6 +7,7 @@ import frappe
 from frappe import _
 from frappe.utils import now_datetime
 
+from sanvidhi_pos.integrations import payment_accounts
 from sanvidhi_pos.integrations.erpnext_site_client import SiteClient
 from sanvidhi_pos.utils.audit import log_operation
 from sanvidhi_pos.utils.db import commit
@@ -150,3 +151,25 @@ def _run_checks(conn, client: SiteClient, report: _Report, details: dict) -> Non
 		ok = bool(found) and found[0].get("company") == conn.company
 		report.add("taxes", _("Tax template"), ok,
 			_("Found") if ok else _("Template {0} must exist for {1}.").format(conn.taxes_and_charges, conn.company))
+
+	_check_payment_accounts(conn, client, report)
+
+
+def _check_payment_accounts(conn, client: SiteClient, report: _Report) -> None:
+	"""Nothing is posted to these accounts yet, so a problem is a warning and does not stop invoicing."""
+	rows = conn.get("payment_accounts") or []
+	label = _("Payment accounts")
+	if not rows:
+		report.add("payment_accounts", label, True, _("None mapped yet. Needed only for posting payments."), warning=True)
+		return
+	try:
+		problems = payment_accounts.check_rows(conn, rows, client)
+	except RemoteSiteError as e:
+		report.add("payment_accounts", label, True, _("Could not be checked: {0}").format(e), warning=True)
+		return
+	for r in rows:
+		problem = problems[r.mode_of_payment]
+		frappe.db.set_value(r.doctype, r.name, {"check_status": "Invalid" if problem else "Valid", "check_message": problem,
+			"checked_on": now_datetime()}, update_modified=False)
+	wrong = [f"{mode}: {problem}" for mode, problem in problems.items() if problem]
+	report.add("payment_accounts", label, True, "; ".join(wrong) or ", ".join(r.mode_of_payment for r in rows), warning=bool(wrong))
