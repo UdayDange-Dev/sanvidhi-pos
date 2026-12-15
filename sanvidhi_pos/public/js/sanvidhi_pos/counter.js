@@ -2,8 +2,8 @@
 // For license information, please see license.txt
 //
 // Cash counter dialogs and views, shared by the POS Counter and POS Counter Management pages.
-// Physical drawer tracking only: nothing here creates payments or settles money between businesses.
-// Every figure shown comes from the server; the browser never computes the expected cash.
+// Physical drawer tracking, and the payment dialogs for sales, dues and refunds.
+// Every figure shown comes from the server: the expected cash, and how a payment is shared between businesses.
 
 (function () {
 	if (window.spos && window.spos.counter) return;
@@ -120,6 +120,7 @@
 		const tiles = [
 			tile(__("Opening Cash"), m(sum.opening_cash, cur)),
 			tile(__("Cash Sales"), m(sum.cash_sales, cur)),
+			tile(__("Cash From Dues"), m(sum.cash_dues, cur)),
 			tile(__("Cash In"), m(sum.cash_in, cur)),
 			tile(__("Cash Out"), m(sum.cash_out, cur)),
 			tile(__("Cash Refunds"), m(sum.cash_refunds, cur)),
@@ -169,17 +170,17 @@
 		const pays = (v.payments || []).length
 			? `<div class="spos-table-wrap"><table class="spos-table spos-table-fixed spos-min-560"><colgroup><col style="width:22%"><col style="width:18%"><col style="width:20%"><col style="width:18%"><col style="width:22%"></colgroup>
 				<thead><tr><th>${__("Transaction")}</th><th>${__("Mode")}</th><th>${__("Business")}</th><th class="text-right">${__("Amount")}</th><th class="text-right">${__("Status")}</th></tr></thead><tbody>
-				${v.payments.map((p) => `<tr class="spos-click" data-txn="${esc(p.transaction)}"><td><b>${esc(p.transaction)}</b>${p.is_return ? `<div class="spos-muted">${__("Refund")}</div>` : ""}</td>
+				${v.payments.map((p) => `<tr class="spos-click" ${p.is_due ? `data-due="${esc(p.transaction)}"` : `data-txn="${esc(p.transaction)}"`}><td><b>${esc(p.transaction)}</b>${p.is_due ? `<div class="spos-muted">${__("Dues")}</div>` : ""}${p.is_return ? `<div class="spos-muted">${__("Refund")}</div>` : ""}</td>
 					<td>${esc(p.mode_of_payment)}${p.is_cash ? "" : `<div class="spos-muted">${__("not drawer cash")}</div>`}</td>
 					<td>${p.intended_site ? S.site_badge(p.intended_site, p.intended_site) : `<span class="spos-muted">${__("Not allocated")}</span>`}</td>
 					<td class="text-right">${m(p.is_return ? -p.amount : p.amount, cur)}</td><td class="text-right">${S.indicator(p.status)}</td></tr>`).join("")}
 				</tbody></table></div>`
 			: `<div class="spos-muted">${__("No payments recorded on this counter yet.")}</div>`;
 		const biz = (sum.cash_by_business || []).length
-			? `<div class="spos-table-wrap"><table class="spos-table"><thead><tr><th>${__("Business")}</th><th class="text-right">${__("Cash Sales")}</th><th class="text-right">${__("Cash Refunds")}</th><th class="text-right">${__("Net Cash")}</th></tr></thead><tbody>
+			? `<div class="spos-table-wrap"><table class="spos-table"><thead><tr><th>${__("Business")}</th><th class="text-right">${__("Cash Sales")}</th><th class="text-right">${__("From Dues")}</th><th class="text-right">${__("Cash Refunds")}</th><th class="text-right">${__("Net Cash")}</th></tr></thead><tbody>
 				${sum.cash_by_business.map((b) => `<tr><td>${b.site_connection ? S.site_badge(b.site_name || b.site_connection, b.site_connection) : `<span class="spos-muted">${__("Not allocated to a business")}</span>`}</td>
-					<td class="text-right">${m(b.cash_sales, cur)}</td><td class="text-right">${m(b.cash_refunds, cur)}</td><td class="text-right">${m(b.net_cash, cur)}</td></tr>`).join("")}</tbody></table></div>
-				<div class="spos-note">${__("A payment's business is the one the cashier chose when recording it. Nothing is split between businesses automatically; settlement is not performed.")}</div>`
+					<td class="text-right">${m(b.cash_sales, cur)}</td><td class="text-right">${m(b.cash_dues, cur)}</td><td class="text-right">${m(b.cash_refunds, cur)}</td><td class="text-right">${m(b.net_cash, cur)}</td></tr>`).join("")}</tbody></table></div>
+				<div class="spos-note">${__("The server shares each payment between the businesses in proportion to what they are owed. All of the cash is in this drawer, whichever business it is for; no money is moved between businesses here.")}</div>`
 			: "";
 		const meta = `<div class="spos-kv" style="margin-bottom:12px">
 			<span>${__("POS Counter")}</span><span>${esc(v.terminal_name || s.terminal)}</span>
@@ -289,6 +290,7 @@
 		return `<div class="spos-table-wrap"><table class="spos-table spos-close-summary"><thead><tr><th>${__("Description")}</th><th class="text-right">${__("Amount")}</th></tr></thead><tbody>
 			${row(__("Opening Cash"), m(sum.opening_cash, currency))}
 			${row(__("Cash Sales"), "+ " + m(sum.cash_sales, currency))}
+			${flt(sum.cash_dues) ? row(__("Cash From Dues"), "+ " + m(sum.cash_dues, currency)) : ""}
 			${row(__("Cash In"), "+ " + m(sum.cash_in, currency))}
 			${row(__("Cash Out"), "− " + m(sum.cash_out, currency))}
 			${row(__("Cash Refunds"), "− " + m(sum.cash_refunds, currency))}
@@ -418,55 +420,128 @@
 		});
 	}
 
-	// Payments of one transaction, business by business. Every invoice is paid exactly (a refund: at most the
-	// credit note); the server checks it again. Resolves with what `submit` returned, or null.
-	//   due: [{site_connection, site_name, amount, currency}]   existing: saved payments
-	//   submit(rows): sends them; throw to keep the dialog open   save(rows): optional, keeps them for later
-	async function payment_dialog({ transaction, is_return, due, existing, submit_label, submit, save }) {
-		const methods = await S.get("counters.payment_modes");
-		if (!methods.length) {
-			frappe.msgprint(__("No payment method is enabled. An administrator can enable them under POS Settings."));
-			return null;
-		}
-		const method = (name) => methods.find((x) => x.name === name) || {};
-		const STATUS = [["Recorded", is_return ? __("Paid out") : __("Received")], ["Pending", __("Pending")], ["Failed", __("Failed")]];
-		let seq = 0;
-		const row = (site, v = {}) => ({ id: ++seq, site, mode: methods[0].name, amount: 0, ref: "", status: "Recorded", ...v });
-		const rows = (existing || []).map((p) => row(p.intended_site || (due.length === 1 ? due[0].site_connection : ""), {
-			mode: method(p.mode_of_payment).name || "", old_mode: p.mode_of_payment, amount: flt(p.amount), ref: p.reference_no || "", status: p.status || "Recorded",
-		})).filter((r) => due.some((x) => x.site_connection === r.site));
-		if (!rows.length) due.filter((x) => flt(x.amount) > 0).forEach((x) => rows.push(row(x.site_connection, { amount: flt(x.amount, 2) })));
+	// ------------------------------------------------------------------ payments: shared parts
 
-		const paid = (site) => flt(rows.filter((r) => r.site === site && r.status === "Recorded").reduce((a, r) => a + flt(r.amount), 0), 2);
+	async function load_methods() {
+		const methods = await S.get("counters.payment_modes");
+		if (!methods.length) frappe.msgprint(__("No payment method is enabled. An administrator can enable them under POS Settings."));
+		return methods;
+	}
+
+	const pay_status = (is_return) => [["Recorded", is_return ? __("Paid out") : __("Received")], ["Pending", __("Pending")], ["Failed", __("Failed")]];
+
+	function pay_row_html(r, methods, is_return, with_status = true) {
+		const method = methods.find((x) => x.name === r.mode) || {};
+		return `<div class="spos-pay-row ${r.status === "Failed" ? "is-failed" : ""} ${with_status ? "" : "no-status"}" data-id="${r.id}">
+			<select class="form-control" data-f="mode" aria-label="${esc(__("Payment method"))}">${r.mode ? "" : `<option value="">${esc(r.old_mode || __("Choose…"))}</option>`}
+				${methods.map((x) => `<option value="${esc(x.name)}" ${x.name === r.mode ? "selected" : ""}>${esc(__(x.name))}</option>`).join("")}</select>
+			<input class="form-control text-right" type="number" inputmode="decimal" min="0" step="0.01" data-f="amount" value="${esc(r.amount)}" aria-label="${esc(__("Amount"))}">
+			<input class="form-control" type="text" data-f="ref" maxlength="140" value="${esc(r.ref)}" aria-label="${esc(__("Transaction ID"))}"
+				placeholder="${esc(method.is_cash ? __("Reference") : method.require_reference ? __("Transaction ID") : __("Transaction ID (optional)"))}">
+			${with_status ? `<select class="form-control" data-f="status" aria-label="${esc(__("Status"))}">${pay_status(is_return).map(([v, l]) => `<option value="${v}" ${v === r.status ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>` : ""}
+			<button type="button" class="btn btn-default spos-pay-remove" aria-label="${esc(__("Remove payment"))}">×</button></div>`;
+	}
+
+	// What can be said about the entered rows without the server.
+	function pay_problem(rows, methods) {
+		for (const r of rows) {
+			const method = methods.find((x) => x.name === r.mode) || {};
+			if (!r.mode) return __("Choose a payment method for {0}.", [esc(r.old_mode)]);
+			if (!(flt(r.amount) > 0)) return __("Every payment needs an amount greater than zero.");
+			if (r.status === "Recorded" && method.require_reference && !r.ref.trim()) return __("Enter the transaction ID of the {0} payment.", [esc(r.mode)]);
+		}
+		return "";
+	}
+
+	const pay_payload = (rows) => JSON.stringify(rows.map((r) => ({ mode_of_payment: r.mode, amount: flt(r.amount, 3), reference_no: r.ref.trim(), status: r.status, ...(r.site ? { intended_site: r.site } : {}) })));
+
+	function pay_row_events($w, rows, { on_type, on_render }) {
+		const of = (e) => rows.find((r) => r.id === cint($(e.currentTarget).closest(".spos-pay-row").attr("data-id")));
+		$w.on("input change", ".spos-pay-row [data-f]", (e) => {
+			const r = of(e);
+			const f = $(e.currentTarget).attr("data-f");
+			if (String(r[f]) === e.currentTarget.value) return;
+			r[f] = e.currentTarget.value;
+			if (f === "mode" || f === "status") on_render(); // placeholder and style depend on them
+			else on_type();
+		});
+		$w.on("click", ".spos-pay-remove", (e) => {
+			rows.splice(rows.indexOf(of(e)), 1);
+			on_render();
+		});
+	}
+
+	async function reference_ok(method, args) {
+		const used = await S.get(method, args);
+		if (!used.length) return true;
+		return new Promise((done) => frappe.confirm(
+			`${__("This transaction ID was already recorded:")}<br>${used.map((u) => `${esc(u.mode_of_payment)} ${esc(u.reference_no)}${u.transaction ? " · " + esc(u.transaction) : ""}`).join("<br>")}<br>${__("Use it again?")}`,
+			() => done(true), () => done(false)));
+	}
+
+	// How the server shares a payment: one row per business (and per invoice, for dues), with a total row.
+	function allocation_html(q) {
+		const cur = q.currency;
+		const rows = [];
+		const line = (label, amount, got, left, cls) => rows.push({ cls, cells: [label, m(amount, cur), m(got, cur), m(left, cur)] });
+		q.businesses.forEach((b) => {
+			line(S.site_badge(b.site_name, b.site_connection), b.amount, b.allocated, b.remaining, "");
+			const invoices = b.invoices || [];
+			if (invoices.length > 1 || (invoices.length && q.show_invoices)) {
+				invoices.forEach((i) => line(`<span class="spos-alloc-invoice">${esc(i.invoice)}${i.posting_date ? ` <span class="spos-muted">${esc(frappe.datetime.str_to_user(i.posting_date))}</span>` : ""}</span>`, i.due, i.allocated, i.remaining, "is-invoice"));
+			}
+		});
+		line(`<b>${__("Total")}</b>`, q.total, flt(q.collected) - flt(q.excess), q.remaining_due, "is-total");
+		return S.table({
+			cols: [{ label: __("Business") }, { label: q.amount_label || __("Invoice"), cls: "text-right" }, { label: __("Collected"), cls: "text-right" }, { label: __("Remaining due"), cls: "text-right" }],
+			cls: "spos-alloc", row_attr: (i) => `class="${rows[i].cls}"`, rows: rows.map((r) => r.cells),
+		});
+	}
+
+	// What a customer pays, as entered at the counter, for a sale or for dues. The server shows how it is shared
+	// between the businesses; the browser never calculates that. Resolves with what `submit` returned, or null.
+	//   quote(rows): the server's allocation {currency, total, collected, excess, remaining_due, pending, businesses}
+	//   submit(rows, due): sends it; throw to keep the dialog open    save(rows): optional, keeps it for later
+	async function tender_dialog({ title, existing, total, currency, quote, submit, submit_label, save, allow_due = true, due_text, check_references, with_status = true, intro = "" }) {
+		const methods = await load_methods();
+		if (!methods.length) return null;
+		let seq = 0;
+		const row = (v = {}) => ({ id: ++seq, mode: methods[0].name, amount: 0, ref: "", status: "Recorded", ...v });
+		const rows = (existing || []).map((p) => row({ mode: (methods.find((x) => x.name === p.mode_of_payment) || {}).name || "", old_mode: p.mode_of_payment,
+			amount: flt(p.amount), ref: p.reference_no || "", status: p.status || "Recorded" }));
+		if (!rows.length) rows.push(row({ amount: flt(total, 2) }));
+		let shown = null; // the allocation on screen
+		let shown_for = null; // and the entries it belongs to
+		let request = 0;
+		let due_confirmed = null; // the amount the cashier accepted as due
+		let failed = "";
+
 		const problem = () => {
-			for (const r of rows) {
-				if (!r.mode) return __("Choose a payment method for {0}.", [esc(r.old_mode)]);
-				if (!(flt(r.amount) > 0)) return __("Every payment needs an amount greater than zero.");
-				if (r.status === "Pending") return __("A payment is still pending. Mark it received or failed.");
-				if (r.status === "Recorded" && method(r.mode).require_reference && !r.ref.trim()) return __("Enter the transaction ID of the {0} payment.", [esc(r.mode)]);
-			}
-			for (const x of due) {
-				const left = flt(flt(x.amount) - paid(x.site_connection), 2);
-				if (left < -0.004) return __("{0}: {1} too much.", [esc(x.site_name), m(-left, x.currency)]);
-				if (!is_return && left > 0.004) return __("{0}: {1} still to pay.", [esc(x.site_name), m(left, x.currency)]);
-			}
+			const p = pay_problem(rows, methods);
+			if (p) return p;
+			if (failed) return failed;
+			if (!shown || shown_for !== pay_payload(rows)) return "…";
+			if (flt(shown.excess) > 0) return __("{0} more than the total. Give it back as change and enter only what is kept.", [m(shown.excess, currency)]);
+			if (flt(shown.pending) > 0) return __("A payment is still pending. Mark it received or failed.");
+			if (shown.needs_customer) return __("Select a customer before leaving an amount due. A walk-in sale must be paid in full.");
+			if (!allow_due && !flt(shown.collected)) return __("Enter what the customer paid.");
+			if (allow_due && flt(shown.remaining_due) > 0 && due_confirmed !== flt(shown.remaining_due, 3)) return __("Confirm the remaining due.");
 			return "";
 		};
-		const payload = () => JSON.stringify(rows.map((r) => ({ mode_of_payment: r.mode, amount: flt(r.amount, 2), reference_no: r.ref.trim(), intended_site: r.site, status: r.status })));
 
 		return new Promise((resolve) => {
 			const d = new frappe.ui.Dialog({
-				title: is_return ? __("Refund · {0}", [transaction]) : __("Payment · {0}", [transaction]),
-				size: "large",
+				title, size: "large",
 				fields: [{ fieldtype: "HTML", fieldname: "body" }],
-				primary_action_label: submit_label || (is_return ? __("Record refund") : __("Save payments")),
+				primary_action_label: submit_label,
 				primary_action: async () => {
 					if (problem()) return;
+					const payload = pay_payload(rows);
+					const due = flt(shown.remaining_due, 3);
 					const $btn = d.get_primary_btn().prop("disabled", true);
 					try {
-						const used = await S.get("checkout.duplicate_references", { transaction, payments: payload() });
-						if (used.length && !(await confirm_reuse(used))) return;
-						const r = await submit(payload());
+						if (check_references && !(await reference_ok(check_references.method, { ...check_references.args, payments: payload }))) return;
+						const r = await submit(payload, due);
 						resolve(r === undefined ? true : r);
 						d.hide();
 					} catch (e) {
@@ -476,14 +551,11 @@
 					}
 				},
 			});
-			const confirm_reuse = (used) => new Promise((done) => frappe.confirm(
-				`${__("This transaction ID was already recorded:")}<br>${used.map((u) => `${esc(u.mode_of_payment)} ${esc(u.reference_no)} · ${esc(u.transaction)}`).join("<br>")}<br>${__("Use it again?")}`,
-				() => done(true), () => done(false)));
 			if (save) {
 				d.set_secondary_action_label(__("Save for later"));
 				d.set_secondary_action(async () => {
 					try {
-						await save(payload());
+						await save(pay_payload(rows));
 						frappe.show_alert({ message: __("Payments saved. The sale is not confirmed yet."), indicator: "blue" });
 						d.hide();
 					} catch (e) {
@@ -492,52 +564,139 @@
 				});
 			}
 			const $w = d.fields_dict.body.$wrapper;
-			const row_html = (r) => `<div class="spos-pay-row ${r.status === "Failed" ? "is-failed" : ""}" data-id="${r.id}">
-				<select class="form-control" data-f="mode" aria-label="${esc(__("Payment method"))}">${r.mode ? "" : `<option value="">${esc(r.old_mode || __("Choose…"))}</option>`}
-					${methods.map((x) => `<option value="${esc(x.name)}" ${x.name === r.mode ? "selected" : ""}>${esc(__(x.name))}</option>`).join("")}</select>
-				<input class="form-control text-right" type="number" inputmode="decimal" min="0" step="0.01" data-f="amount" value="${flt(r.amount, 2)}" aria-label="${esc(__("Amount"))}">
-				<input class="form-control" type="text" data-f="ref" maxlength="140" value="${esc(r.ref)}" aria-label="${esc(__("Transaction ID"))}"
-					placeholder="${esc(method(r.mode).is_cash ? __("Reference") : method(r.mode).require_reference ? __("Transaction ID") : __("Transaction ID (optional)"))}">
-				<select class="form-control" data-f="status" aria-label="${esc(__("Status"))}">${STATUS.map(([v, l]) => `<option value="${v}" ${v === r.status ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
-				<button type="button" class="btn btn-default spos-pay-remove" aria-label="${esc(__("Remove payment"))}">×</button></div>`;
+			$w.html(`${intro}<div class="spos-pay-head"><span>${__("Total to pay")}</span><b>${m(total, currency)}</b></div>
+				<h6>${__("What the customer pays")}</h6>
+				<div class="spos-pay-rows"></div>
+				<div class="spos-pay-tools"><button type="button" class="btn btn-default btn-sm spos-pay-add">${__("Add payment")}</button></div>
+				<h6>${__("How it is shared")}</h6>
+				<div class="spos-pay-alloc" aria-live="polite"></div>
+				<div class="spos-pay-due"></div>
+				<div class="spos-pay-problem spos-error-text" aria-live="polite"></div>
+				<div class="spos-note">${__("Shared in proportion to what each business is owed. Only Cash goes into your counter drawer; an amount left due is not a payment.")}</div>`);
+
+			const refresh = () => {
+				const p = problem();
+				const stale = p === "…";
+				$w.find(".spos-pay-alloc").toggleClass("is-stale", stale);
+				$w.find(".spos-pay-problem").html(stale ? "" : p);
+				d.get_primary_btn().prop("disabled", !!p);
+			};
+			const render_quote = () => {
+				$w.find(".spos-pay-alloc").html(allocation_html(shown));
+				const due = flt(shown.remaining_due, 3);
+				if (due_confirmed !== due) due_confirmed = null;
+				$w.find(".spos-pay-due").html(allow_due && due > 0 && !shown.needs_customer && !flt(shown.excess)
+					? `<label class="spos-pay-confirm"><input type="checkbox" ${due_confirmed === due ? "checked" : ""}> <span>${due_text ? due_text(m(due, currency)) : __("{0} stays due.", [m(due, currency)])}</span></label>` : "");
+			};
+			const ask = async () => {
+				const payload = pay_payload(rows);
+				const mine = ++request;
+				try {
+					const q = await quote(payload);
+					if (mine !== request) return; // a newer entry is being calculated
+					shown = q;
+					shown_for = payload;
+					failed = "";
+					render_quote();
+				} catch (e) {
+					if (mine !== request) return;
+					failed = __("The allocation could not be calculated.");
+				}
+				refresh();
+			};
+			const ask_soon = frappe.utils.debounce(ask, 250);
+			const changed = (now) => {
+				failed = "";
+				refresh();
+				if (!pay_problem(rows, methods)) (now ? ask : ask_soon)();
+			};
+			const render = () => {
+				$w.find(".spos-pay-rows").html(rows.map((r) => pay_row_html(r, methods, false, with_status)).join("") || `<div class="spos-muted">${__("No payment now.")}</div>`);
+				changed(true);
+			};
+			pay_row_events($w, rows, { on_type: () => changed(false), on_render: render });
+			$w.on("click", ".spos-pay-add", () => {
+				const entered = rows.filter((r) => r.status !== "Failed").reduce((a, r) => a + flt(r.amount), 0);
+				rows.push(row({ amount: Math.max(flt(flt(total) - entered, 2), 0) }));
+				render();
+			});
+			$w.on("change", ".spos-pay-confirm input", (e) => {
+				due_confirmed = e.currentTarget.checked ? flt(shown.remaining_due, 3) : null;
+				refresh();
+			});
+			d.$wrapper.addClass("spos-pay-dialog");
+			d.onhide = () => {
+				request++;
+				resolve(null);
+			};
+			d.show();
+			render();
+		});
+	}
+
+	// Refunds of a return: each business pays back its own money, at most what it received and no longer needs.
+	//   due: [{site_connection, site_name, amount (refundable), credit, currency}]   existing: saved refunds
+	async function refund_dialog({ transaction, due, existing, submit }) {
+		const methods = await load_methods();
+		if (!methods.length) return null;
+		let seq = 0;
+		const row = (site, v = {}) => ({ id: ++seq, site, mode: methods[0].name, amount: 0, ref: "", status: "Recorded", ...v });
+		const rows = (existing || []).filter((p) => due.some((x) => x.site_connection === p.intended_site)).map((p) => row(p.intended_site, {
+			mode: (methods.find((x) => x.name === p.mode_of_payment) || {}).name || "", old_mode: p.mode_of_payment, amount: flt(p.amount), ref: p.reference_no || "", status: p.status || "Recorded" }));
+		if (!rows.length) due.filter((x) => flt(x.amount) > 0).forEach((x) => rows.push(row(x.site_connection, { amount: flt(x.amount, 2) })));
+		const paid = (site) => flt(rows.filter((r) => r.site === site && r.status === "Recorded").reduce((a, r) => a + flt(r.amount), 0), 2);
+		const problem = () => {
+			const p = pay_problem(rows, methods);
+			if (p) return p;
+			if (!rows.length) return __("Nothing to refund.");
+			if (rows.some((r) => r.status === "Pending")) return __("A payment is still pending. Mark it received or failed.");
+			const over = due.find((x) => paid(x.site_connection) > flt(x.amount) + 0.004);
+			return over ? __("{0}: {1} too much.", [esc(over.site_name), m(paid(over.site_connection) - flt(over.amount), over.currency)]) : "";
+		};
+		return new Promise((resolve) => {
+			const d = new frappe.ui.Dialog({
+				title: __("Refund · {0}", [transaction]), size: "large",
+				fields: [{ fieldtype: "HTML", fieldname: "body" }],
+				primary_action_label: __("Record refund"),
+				primary_action: async () => {
+					if (problem()) return;
+					const $btn = d.get_primary_btn().prop("disabled", true);
+					try {
+						if (!(await reference_ok("checkout.duplicate_references", { transaction, payments: pay_payload(rows) }))) return;
+						resolve((await submit(pay_payload(rows))) || true);
+						d.hide();
+					} catch (e) {
+						/* shown by frappe */
+					} finally {
+						$btn.prop("disabled", !!problem());
+					}
+				},
+			});
+			const $w = d.fields_dict.body.$wrapper;
 			const refresh = () => {
 				due.forEach((x) => {
 					const left = flt(flt(x.amount) - paid(x.site_connection), 2);
-					$w.find(`[data-left="${x.site_connection}"]`).html(Math.abs(left) < 0.005 ? `<span class="spos-variance-zero">${is_return ? __("Fully refunded") : __("Fully paid")}</span>`
-						: left < 0 ? `<span class="spos-variance-neg">${__("{0} too much", [m(-left, x.currency)])}</span>` : __("{0} left", [m(left, x.currency)]));
+					$w.find(`[data-left="${x.site_connection}"]`).html(left < -0.004 ? `<span class="spos-variance-neg">${__("{0} too much", [m(-left, x.currency)])}</span>` : __("{0} left", [m(left, x.currency)]));
 				});
 				const p = problem();
 				$w.find(".spos-pay-problem").html(p);
 				d.get_primary_btn().prop("disabled", !!p);
 			};
 			const render = () => {
-				$w.html(`${due.map((x) => `<div class="spos-preview-site"><div class="spos-preview-head"><div>${S.site_badge(x.site_name, x.site_connection)}</div>
-						<div class="text-right"><b>${m(x.amount, x.currency)}</b><div class="spos-muted" data-left="${esc(x.site_connection)}"></div></div></div>
-					${rows.filter((r) => r.site === x.site_connection).map(row_html).join("")}
-					<button type="button" class="btn btn-default btn-xs spos-pay-add" data-site="${esc(x.site_connection)}">${is_return ? __("Add refund") : __("Add payment")}</button></div>`).join("")}
+				$w.html(`${due.map((x) => `<div class="spos-preview-site"><div class="spos-preview-head"><div>${S.site_badge(x.site_name, x.site_connection)}
+						<div class="spos-muted">${__("Credit note {0}", [m(x.credit, x.currency)])}</div></div>
+						<div class="text-right"><span class="spos-muted">${__("Can be refunded")}</span> <b>${m(x.amount, x.currency)}</b><div class="spos-muted" data-left="${esc(x.site_connection)}"></div></div></div>
+					${rows.filter((r) => r.site === x.site_connection).map((r) => pay_row_html(r, methods, true)).join("")}
+					${flt(x.amount) > 0 ? `<button type="button" class="btn btn-default btn-xs spos-pay-add" data-site="${esc(x.site_connection)}">${__("Add refund")}</button>`
+						: `<div class="spos-note">${__("The credit note lowered what the customer owes. No money is paid back.")}</div>`}</div>`).join("")}
 					<div class="spos-pay-problem spos-error-text" aria-live="polite"></div>
-					<div class="spos-note">${is_return
-						? __("Only cash refunds are taken from your open counter drawer.")
-						: __("Only Cash goes into your counter drawer. A payment for several businesses must be entered separately for each.")}</div>`);
+					<div class="spos-note">${__("Only money that was received and is no longer owed can be paid back. Only cash refunds are taken from your open counter drawer.")}</div>`);
 				refresh();
 			};
-			const of = (e) => rows.find((r) => r.id === cint($(e.currentTarget).closest(".spos-pay-row").attr("data-id")));
-			$w.on("input change", ".spos-pay-row [data-f]", (e) => {
-				const r = of(e);
-				const f = $(e.currentTarget).attr("data-f");
-				if (r[f] === e.currentTarget.value) return;
-				r[f] = e.currentTarget.value;
-				if (f === "mode" || f === "status") render(); // placeholder and style depend on them
-				else refresh();
-			});
-			$w.on("click", ".spos-pay-remove", (e) => {
-				rows.splice(rows.indexOf(of(e)), 1);
-				render();
-			});
+			pay_row_events($w, rows, { on_type: refresh, on_render: render });
 			$w.on("click", ".spos-pay-add", (e) => {
-				const site = $(e.currentTarget).attr("data-site");
-				const x = due.find((y) => y.site_connection === site);
-				rows.push(row(site, { amount: Math.max(flt(flt(x.amount) - paid(site), 2), 0) }));
+				const x = due.find((y) => y.site_connection === $(e.currentTarget).attr("data-site"));
+				rows.push(row(x.site_connection, { amount: Math.max(flt(flt(x.amount) - paid(x.site_connection), 2), 0) }));
 				render();
 			});
 			d.$wrapper.addClass("spos-pay-dialog");
@@ -547,8 +706,84 @@
 		});
 	}
 
+	// Recorded payments with their Payment Entry, used by the transaction, the due collection and the recovery page.
+	const PARENT = { sale: "Sanvidhi POS Transaction", due: "Sanvidhi Due Collection" };
+
+	function payments_html(payments, { currency, names = {}, sign = 1, can_manage = false, can_settle = false }) {
+		if (!payments.length) return `<div class="spos-muted">${__("No payment recorded.")}</div>`;
+		const rows = [...payments].sort((a, b) => (a.status === "Reversed") - (b.status === "Reversed"));
+		return S.table({
+			cols: [{ label: __("Method") }, { label: __("Business / invoice") }, { label: __("Amount"), cls: "text-right" }, { label: __("Status") }],
+			row_attr: (i) => `class="${rows[i].status === "Reversed" ? "is-reversed" : ""}"`,
+			rows: rows.map((p) => {
+				const counted = !["Reversed", "Pending", "Failed"].includes(p.status);
+				const posting = p.remote_payment_entry ? `${S.indicator("Posted")} <span class="spos-muted">${esc(p.remote_payment_entry)}</span>`
+					: p.posting_due || p.posting_status !== "Not Posted" ? S.indicator(p.posting_status) : counted ? `<span class="spos-muted">${__("Not posted to ERPNext")}</span>` : "";
+				const actions = [];
+				if (can_settle && p.status === "Recorded") actions.push(`<button type="button" class="btn btn-default btn-xs spos-settle" data-payment="${esc(p.name)}">${__("Mark as settled")}</button>`);
+				if (can_manage && counted) actions.push(posting_actions(p));
+				return [
+					`${esc(p.mode_of_payment)}<div class="spos-muted">${esc([p.is_cash ? __("Drawer cash") : "", p.reference_no, p.counter_session].filter(Boolean).join(" · ")) || __("Not drawer cash")}</div>`,
+					p.intended_site ? `${S.site_badge(names[p.intended_site] || p.intended_site, p.intended_site)}<div class="spos-muted">${esc(p.remote_invoice || (counted ? __("Waiting for the invoice") : ""))}</div>` : `<span class="spos-muted">${__("Not allocated")}</span>`,
+					`${m(sign * p.amount, currency)}${p.outstanding_before != null && counted && p.allocation_method ? `<div class="spos-muted">${__("{0} → {1} due", [`<span class="spos-nowrap">${m(p.outstanding_before, currency)}</span>`, `<span class="spos-nowrap">${m(p.outstanding_after, currency)}</span>`])}</div>` : ""}`,
+					`${S.indicator(p.status)}${p.settled_on ? `<div class="spos-muted">${esc(frappe.datetime.str_to_user(p.settled_on))} · ${esc(p.settlement_reference || "")}</div>` : ""}
+						<div>${posting}</div>${p.posting_error ? `<div class="spos-error-text">${esc(p.posting_error)}</div>` : ""}<div class="spos-pay-actions">${actions.join("")}</div>`,
+				];
+			}),
+		});
+	}
+
+	function posting_actions(p) {
+		const open = ["Not Posted", "Failed", "Outcome Unknown"].includes(p.posting_status);
+		return [
+			open && p.posting_due ? `<button type="button" class="btn btn-default btn-xs spos-post-retry" data-payment="${esc(p.name)}">${__("Post again")}</button>` : "",
+			open ? `<button type="button" class="btn btn-default btn-xs spos-post-link" data-payment="${esc(p.name)}">${__("Link Payment Entry")}</button>` : "",
+		].join("");
+	}
+
+	// Binds the two posting buttons. find(payment name) -> {parenttype, parent, label}
+	function bind_posting($el, find, done) {
+		$el.on("click", ".spos-post-retry", async (e) => {
+			e.stopPropagation();
+			const payment = $(e.currentTarget).attr("data-payment");
+			const p = find(payment);
+			try {
+				const r = await S.call("dues.retry_posting", { parenttype: p.parenttype, parent: p.parent, payment }, { freeze: true, freeze_message: __("Asking the business site first…") });
+				frappe.show_alert({ message: __("Posting: {0}", [__(r.posting_status)]), indicator: r.posting_status === "Posted" ? "green" : "orange" });
+			} catch (err) {
+				/* shown by frappe */
+			}
+			done();
+		});
+		$el.on("click", ".spos-post-link", (e) => {
+			e.stopPropagation();
+			const payment = $(e.currentTarget).attr("data-payment");
+			const p = find(payment);
+			const d = new frappe.ui.Dialog({
+				title: __("Link Payment Entry"),
+				fields: [
+					{ fieldtype: "HTML", fieldname: "info" },
+					{ fieldtype: "Data", fieldname: "payment_entry", label: __("Payment Entry on the business site"), reqd: 1 },
+				],
+				primary_action_label: __("Check and link"),
+				primary_action: async (v) => {
+					try {
+						await S.call("dues.link_payment_entry", { parenttype: p.parenttype, parent: p.parent, payment, payment_entry: v.payment_entry }, { freeze: true });
+						d.hide();
+						frappe.show_alert({ message: __("Payment Entry linked."), indicator: "green" });
+						done();
+					} catch (err) {
+						/* shown by frappe */
+					}
+				},
+			});
+			d.fields_dict.info.$wrapper.html(`<p><b>${p.label}</b></p><div class="spos-note">${__("For a payment that was entered by hand in the business's ERPNext. The entry is checked there: submitted, same customer and invoice, and enough allocated. Nothing is changed on the site.")}</div>`);
+			d.show();
+		});
+	}
+
 	// A manager confirms that one payment reached the business.
-	function settle_dialog(transaction, payment, currency) {
+	function settle_dialog(transaction, payment, currency, is_due = false) {
 		return new Promise((resolve) => {
 			const d = new frappe.ui.Dialog({
 				title: __("Mark as settled"),
@@ -560,7 +795,7 @@
 				primary_action_label: __("Mark as settled"),
 				primary_action: async (v) => {
 					try {
-						resolve(await S.call("transactions.settle_payment", { transaction, payment: payment.name, reference: v.reference, settled_on: v.settled_on }, { freeze: true }));
+						resolve(await S.call(is_due ? "dues.settle_payment" : "transactions.settle_payment", { [is_due ? "name" : "transaction"]: transaction, payment: payment.name, reference: v.reference, settled_on: v.settled_on }, { freeze: true }));
 						d.hide();
 					} catch (e) {
 						/* shown by frappe */
@@ -586,6 +821,10 @@
 				d.hide();
 				frappe.set_route("spos-transactions", $(e.currentTarget).attr("data-txn"));
 			});
+			d.fields_dict.body.$wrapper.find("[data-due]").on("click", (e) => {
+				d.hide();
+				frappe.set_route("spos-dues", "collection", $(e.currentTarget).attr("data-due"));
+			});
 			const $f = d.$wrapper.find(".modal-footer");
 			$f.find(".spos-dyn").remove();
 			const btn = (label, cls, fn) => $(`<button class="btn btn-sm ${cls} spos-dyn">${esc(label)}</button>`).prependTo($f).on("click", fn);
@@ -609,5 +848,5 @@
 		return d;
 	}
 
-	S.counter = { figures_html, session_html, open_dialog, movement_dialog, close_dialog, review_dialog, show_session, variance_html, payment_dialog, settle_dialog, count_grid, count_table };
+	S.counter = { figures_html, session_html, open_dialog, movement_dialog, close_dialog, review_dialog, show_session, variance_html, tender_dialog, refund_dialog, payments_html, posting_actions, bind_posting, allocation_html, PARENT, settle_dialog, count_grid, count_table };
 })();

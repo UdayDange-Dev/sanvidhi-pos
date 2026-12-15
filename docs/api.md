@@ -51,6 +51,7 @@ overlap or skip a row.
 | `search_remote_customers(site_connection, query?, pos_profile?)` | GET | SELL + site access | Search customers on a business site. |
 | `link_remote_customer(customer, site_connection, remote_customer, pos_profile?)` | POST | SELL + site access | Map to an existing remote customer (verified remotely). |
 | `create_remote_customer(customer, site_connection, pos_profile?)` | POST | SELL + site access | Create the customer on the business site (if allowed) and map it. |
+| `ensure_customer(customer, pos_profile?)` | POST | SELL + profile | Link or create the customer on every business of the profile. One result per business (`state`: linked, created, choose, off, failed); repeating it does only what is missing. Likely duplicates are offered, never merged. |
 
 ## `api.checkout`
 
@@ -62,11 +63,12 @@ overlap or skip a row.
 | `discard_cart(transaction)` | POST | SELL + owner | Cancel a Draft. |
 | `prepare_checkout(transaction)` | POST | SELL + owner | Create/refresh remote drafts; returns the preview with `preview_hash`, `ready`, per-site totals, warnings, errors. |
 | `get_preview(transaction)` | GET | SELL + owner | The current preview. |
-| `confirm_checkout(transaction, preview_hash, request_id?, payments?)` | POST | SELL + owner | Accept the preview with its payments (each business paid exactly) and start submission. Without `payments`, the saved ones are used. Idempotent per `request_id`. |
+| `confirm_checkout(transaction, preview_hash, request_id?, payments?, due_amount?)` | POST | SELL + owner | Accept the preview with its payments and start submission. The server shares the payments; `due_amount` is what the cashier accepted as due and must equal what is left. Without `payments`, the saved ones are used. Idempotent per `request_id`. |
+| `preview_payment(transaction, payments)` | POST | SELL + owner | How the payments would be shared: `{total, collected, excess, remaining_due, pending, needs_customer, businesses}`. Saves nothing. |
 | `back_to_cart(transaction)` | POST | SELL + owner | Leave the preview; remote drafts are deleted. |
 | `cancel_transaction(transaction)` | POST | SELL + owner | Cancel a Draft/Pending transaction (deletes remote drafts). Submitted invoices are never cancelled. |
 | `get_status(transaction)` | GET | VIEW + access | Status of the transaction and every batch. |
-| `record_payments(transaction, payments)` | POST | SELL + owner | Replace payments: saved during the review, corrected after the sale (must add up), or refunds on a completed return. `[{mode_of_payment, amount, reference_no?, intended_site, status?}]`, `status` Recorded, Pending or Failed. |
+| `record_payments(transaction, payments, due_amount?)` | POST | SELL + owner | Save the payments of a review, correct those of a sale (managers; old rows become Reversed), or record the refunds of a completed return. `[{mode_of_payment, amount, reference_no?, status?}]`, `status` Recorded, Pending or Failed; refunds also need `intended_site`. |
 | `duplicate_references(transaction, payments)` | GET | SELL + owner | Transaction IDs already recorded for the same method (warning only). |
 
 ## `api.transactions`
@@ -74,11 +76,26 @@ overlap or skip a row.
 | Endpoint | Method | Roles | Purpose |
 |---|---|---|---|
 | `search_transactions(query?, status?, from_date?, to_date?, is_return?, start=0, page_length=50)` | GET | VIEW | Paged `{rows, has_more}`. Cashiers see their own; managers and auditors all. |
-| `get_transaction(transaction)` | GET | VIEW + access | Details, batches, payments, `due` per business, `can_settle`, `can_retry`, `can_return`, `can_release` (a Pending checkout this user may return to the cart or cancel); audit log for managers/auditors. |
+| `get_transaction(transaction)` | GET | VIEW + access | Details, batches, payments, `tenders`, balances and `allocation_status` per business, `due` per business, `can_settle`, `can_retry`, `can_return`, `can_release` (a Pending checkout this user may return to the cart or cancel); audit log for managers/auditors. |
 | `settle_payment(transaction, payment, reference?, settled_on?)` | POST | MANAGE | Mark one recorded payment as settled. Cash needs a closed, reviewed session; others a reference. |
 | `get_receipt(transaction)` | GET | VIEW + access | Consolidated receipt data. |
 | `retry_failed(transaction)` | POST | MANAGE | Retry only the non-submitted batches (reconciling first). |
-| `recovery_queue(section?, start=0, page_length=50)` | GET | MANAGE + Auditor | Without `section`: `can_retry` and the first page of both lists: `batches` (Failed / Submitting) and `transactions` (Partially Completed / Failed / Processing), each with `<list>_more` and `<list>_total`. With `section` = `batches` or `transactions`: that list's page as `{rows, has_more, total}`. |
+| `recovery_queue(section?, start=0, page_length=50)` | GET | MANAGE + Auditor | Without `section`: `can_retry` and the first page of every list: `batches` (Failed / Submitting), `payments` (posting Failed / Outcome Unknown / Posting) and `transactions` (Partially Completed / Failed / Processing), each with `<list>_more` and `<list>_total`. With `section` = one of them: that list's page as `{rows, has_more, total}`. |
+
+## `api.dues`
+
+| Endpoint | Method | Roles | Purpose |
+|---|---|---|---|
+| `get_balances(customer, pos_profile?, exclude?)` | GET | SELL + profile | Unpaid invoices of the customer, read live from every business, with `total_due`, `blocked` (businesses that did not answer) and `balance_hash`. `exclude`: managers only. |
+| `preview(balance_hash, payments)` | POST | SELL | How the payments would be shared per business and invoice. Saves nothing. |
+| `collect(customer, balance_hash, request_id, payments, pos_profile?, terminal?, exclude?)` | POST | SELL + profile | Read the balances again and record the collection, or refuse if they changed. Idempotent per `request_id`. |
+| `list_collections(query?, start=0, page_length=30)` | GET | VIEW | Paged `{rows, has_more}`. Cashiers see their own. |
+| `get_collection(name)` | GET | VIEW + access | Invoices, tenders and payments of one collection. |
+| `reverse_collection(name, reason)` | POST | MANAGE | Take back a collection recorded by mistake (open counter session, nothing posted or settled). |
+| `settle_payment(name, payment, reference?, settled_on?)` | POST | MANAGE | Like `transactions.settle_payment`, for a due collection. |
+| `retry_posting(parenttype, parent, payment)` | POST | MANAGE | Look for the Payment Entry on the business site and create it only if it is missing. |
+| `link_payment_entry(parenttype, parent, payment, payment_entry)` | POST | MANAGE | Record an entry made by hand, after checking it on the business site. |
+| `duplicate_references(payments)` | GET | SELL | Transaction IDs already recorded for the same method (warning only). |
 
 ## `api.returns`
 
@@ -104,5 +121,5 @@ denomination count (`denominations: [{currency_type, denomination, quantity}]`),
 Only through `integrations/erpnext_site_client.py`, with token auth, as the integration user:
 `frappe.auth.get_logged_user`, `frappe.utils.change_log.get_versions`, `frappe.client.get_list`,
 `frappe.client.get_doc_permissions`, `frappe.client.insert`, `frappe.client.submit`, `frappe.client.delete`
-(drafts only), `erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return`, and
+(drafts only; also for Payment Entry when posting is on), `erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return`, and
 `GET /api/resource/<doctype>/<name>`.

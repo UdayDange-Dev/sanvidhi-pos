@@ -692,6 +692,8 @@ class SposTerminal {
 				if (!v.customer_name) return frappe.msgprint(__("Enter the customer's name to create one."));
 				const c = await S.call("customers.create_customer", { customer_name: v.customer_name, mobile_no: v.mobile_no, email_id: v.email_id });
 				d.hide();
+				// On every business of this counter. What cannot be done now is shown and can be repeated.
+				await S.ensure_customer(c.name, this.profile.name).catch(() => {});
 				this.set_customer(c);
 			},
 			secondary_action_label: __("Walk-in customer"),
@@ -734,8 +736,13 @@ class SposTerminal {
 		this.customer_sites = rows;
 		$el.html(rows.map((r) => `<span style="margin-right:8px;white-space:nowrap">${S.site_badge(r.site_name, r.site_connection)}
 			${r.mapped ? `<span class="spos-stock-ok" title="${S.esc(r.remote_customer_name || "")}">✓ ${S.esc(r.remote_customer)}</span>`
-				: `<a class="spos-map" role="button" data-site="${S.esc(r.site_connection)}">${__("Link")}</a>`}</span>`).join(""));
+				: `<a class="spos-map" role="button" data-site="${S.esc(r.site_connection)}">${__("Link")}</a>`}</span>`).join("")
+			+ (rows.length > 1 && rows.some((r) => !r.mapped && r.allow_customer_creation) ? `<a class="spos-ensure" role="button">${__("Set up everywhere")}</a>` : ""));
 		$el.off("click").on("click", ".spos-map", (e) => this.map_customer($(e.currentTarget).attr("data-site")));
+		$el.on("click", ".spos-ensure", async () => {
+			await S.ensure_customer(this.customer.name, this.profile.name).catch(() => {});
+			this.load_customer_sites();
+		});
 	}
 
 	map_customer(site, on_done) {
@@ -865,7 +872,7 @@ class SposTerminal {
 			${body}
 			<div class="spos-preview-grand">${preview.ready ? __("Amount payable") + ": " + totals : ""}</div>
 			<div class="spos-note">${preview.ready
-				? __("These figures were calculated by each business. Take the payment next; confirming it submits one invoice per business.")
+				? __("These figures were calculated by each business. Take the payment next: you see how it is shared before anything is submitted.")
 				: __("Some businesses could not prepare an invoice. Fix the problem shown and review again, or go back to the cart.")}</div>
 			${preview.expires_at ? `<div class="spos-muted">${__("This review expires at {0}.", [S.datetime(preview.expires_at)])}</div>` : ""}`);
 		d.fields_dict.body.$wrapper.on("click", ".spos-fix-link", (e) => {
@@ -879,19 +886,25 @@ class SposTerminal {
 
 		const request_id = frappe.utils.get_random(16);
 		if (preview.ready) {
-			const due = preview.sites.map((s) => ({ site_connection: s.site_connection, site_name: s.site_name, currency: s.currency, amount: flt(s.rounded_total || s.grand_total, 2) }));
+			const currencies = Object.keys(preview.totals_by_currency || {});
+			const refs = preview.sites.map((s) => `${S.site_badge(s.site_name, s.site_connection)} <span class="spos-muted">${S.esc(s.remote_invoice || "")}</span>`).join(" ");
 			let payments = preview.payments;
 			d.set_primary_action(__("Take payment"), async () => {
-				const status = await S.counter.payment_dialog({
-					transaction: txn, due, existing: payments, submit_label: __("Confirm and create invoices"),
+				const status = await S.counter.tender_dialog({
+					title: __("Payment · {0}", [txn]), existing: payments, submit_label: __("Confirm and create invoices"),
+					total: preview.totals_by_currency[currencies[0]], currency: currencies[0],
+					intro: `<div class="spos-pay-tools">${refs}</div>`,
+					due_text: (due) => __("{0} stays due. {1} owes it to the businesses shown above.", [due, `<b>${S.esc(preview.customer_name || preview.customer || "")}</b>`]),
+					check_references: { method: "checkout.duplicate_references", args: { transaction: txn } },
+					quote: (rows) => S.call("checkout.preview_payment", { transaction: txn, payments: rows }),
 					save: async (rows) => {
-						payments = (await S.call("checkout.record_payments", { transaction: txn, payments: rows }, { freeze: true })).payments;
+						payments = (await S.call("checkout.record_payments", { transaction: txn, payments: rows }, { freeze: true })).tenders;
 					},
-					submit: async (rows) => {
+					submit: async (rows, due_amount) => {
 						confirming = true;
 						payments = JSON.parse(rows);
 						try {
-							return await S.call("checkout.confirm_checkout", { transaction: txn, preview_hash: preview.preview_hash, request_id, payments: rows }, { freeze: true });
+							return await S.call("checkout.confirm_checkout", { transaction: txn, preview_hash: preview.preview_hash, request_id, payments: rows, due_amount }, { freeze: true });
 						} catch (e) {
 							confirming = false;
 							if (!d.display) to_cart(); // closed while confirming, and the confirmation was refused
@@ -948,7 +961,13 @@ class SposTerminal {
 				"Partially Completed": __("Some invoices were created and some failed. A manager can retry the failed part from Invoice Recovery without duplicating the successful invoices."),
 				Failed: __("No invoice could be submitted on any business."),
 			}[st.status] || "";
-			d.fields_dict.body.$wrapper.html(`<div style="margin-bottom:10px">${S.indicator(st.status)} <span class="spos-muted">${S.esc(msg)}</span></div>${sites}`);
+			const balances = st.balances || [];
+			const pay = balances.length && balances.every((b) => b.currency === balances[0].currency) ? `<h6>${__("Payment")}</h6>${S.counter.allocation_html({
+				currency: balances[0].currency, total: balances.reduce((a, b) => a + flt(b.total), 0), collected: balances.reduce((a, b) => a + flt(b.collected), 0),
+				remaining_due: balances.reduce((a, b) => a + flt(b.remaining), 0),
+				businesses: balances.map((b) => ({ ...b, amount: b.total, allocated: b.collected })),
+			})}` : "";
+			d.fields_dict.body.$wrapper.html(`<div style="margin-bottom:10px">${S.indicator(st.status)} <span class="spos-muted">${S.esc(msg)}</span></div>${sites}${pay}`);
 			if (final.includes(st.status)) {
 				stop();
 				if (st.status !== "Failed" && st.status !== "Cancelled") {

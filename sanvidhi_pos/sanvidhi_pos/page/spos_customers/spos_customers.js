@@ -54,6 +54,7 @@ class SposCustomers {
 			primary_action: async (v) => {
 				const c = await this.S.call("customers.create_customer", v);
 				d.hide();
+				if (this.S.can("manage")) await this.S.ensure_customer(c.name).catch(() => {});
 				this.open(c);
 				this.search();
 			},
@@ -68,7 +69,9 @@ class SposCustomers {
 		const $d = this.$body.find(".spos-detail");
 		this.$body.find(".spos-customer-list tr").removeClass("is-active").filter((_, el) => el.dataset.name === customer.name).addClass("is-active");
 		$d.html(`<header><h5 class="spos-ellipsis">${S.esc(customer.customer_name)} <span class="spos-muted">${S.esc(customer.name)}</span></h5>
-				<div class="spos-panel-tools"><a href="/desk/customer/${encodeURIComponent(customer.name)}">${__("Open customer")}</a></div></header>
+				<div class="spos-panel-tools">${S.can("manage") && rows.some((r) => !r.mapped) ? `<button type="button" class="btn btn-default btn-sm spos-ensure">${__("Set up everywhere")}</button>` : ""}
+					<a href="/desk/spos-dues/${encodeURIComponent(customer.name)}">${__("Dues")}</a>
+					<a href="/desk/customer/${encodeURIComponent(customer.name)}">${__("Open customer")}</a></div></header>
 			<div class="spos-note">${__("A sale to this customer can only be invoiced on businesses where the customer is linked. Without a customer, each business's walk-in customer is used.")}</div>
 			${rows.length
 				? S.table({
@@ -84,6 +87,10 @@ class SposCustomers {
 				: S.empty_state(__("No business sites are enabled."), "integration")}`);
 		// stacked layout (tablets, phones): the detail is below the list, so bring it into view
 		if (window.matchMedia("(max-width: 992px)").matches) $d[0].scrollIntoView({ block: "start" });
+		$d.find(".spos-ensure").on("click", async () => {
+			await S.ensure_customer(customer.name).catch(() => {});
+			this.open(customer);
+		});
 		$d.find(".spos-link").on("click", (e) => {
 			const $b = $(e.currentTarget);
 			this.link($b.attr("data-site"), $b.attr("data-name"), $b.attr("data-create") === "1");

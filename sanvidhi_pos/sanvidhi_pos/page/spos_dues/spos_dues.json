@@ -1,0 +1,38 @@
+{
+ "content": null,
+ "creation": "2026-12-16 00:00:00.000000",
+ "docstatus": 0,
+ "doctype": "Page",
+ "icon": "hand-coins",
+ "idx": 0,
+ "modified": "2026-12-16 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sanvidhi POS",
+ "name": "spos-dues",
+ "owner": "Administrator",
+ "page_name": "spos-dues",
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "Sanvidhi POS Administrator"
+  },
+  {
+   "role": "Sanvidhi POS Manager"
+  },
+  {
+   "role": "Sanvidhi POS Cashier"
+  },
+  {
+   "role": "Sanvidhi POS Auditor"
+  }
+ ],
+ "script": null,
+ "shared_page": 0,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "Collect Dues",
+ "type": ""
+}

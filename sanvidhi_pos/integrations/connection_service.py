@@ -153,10 +153,27 @@ def _run_checks(conn, client: SiteClient, report: _Report, details: dict) -> Non
 			_("Found") if ok else _("Template {0} must exist for {1}.").format(conn.taxes_and_charges, conn.company))
 
 	_check_payment_accounts(conn, client, report)
+	if conn.post_payments:
+		_check_payment_rights(conn, client, report)
+
+
+def _check_payment_rights(conn, client: SiteClient, report: _Report) -> None:
+	label = _("Payment Entry permissions")
+	try:
+		sample = client.get_list("Payment Entry", fields=["name"], filters={"company": conn.company}, limit=1)
+	except RemoteSiteError as e:
+		report.add("payment_permissions", label, False, str(e))
+		return
+	if not sample:
+		report.add("payment_permissions", label, True, _("No Payment Entry exists yet for this company, so create/submit rights could not be confirmed."), warning=True)
+		return
+	perms = (client.call("frappe.client.get_doc_permissions", doctype="Payment Entry", docname=sample[0]["name"]) or {}).get("permissions") or {}
+	needed = [p for p in ("create", "submit") if not perms.get(p)]
+	report.add("payment_permissions", label, not needed, _("Missing Payment Entry permission: {0}").format(", ".join(needed)) if needed else _("Create and submit"))
 
 
 def _check_payment_accounts(conn, client: SiteClient, report: _Report) -> None:
-	"""Nothing is posted to these accounts yet, so a problem is a warning and does not stop invoicing."""
+	"""A problem is a warning and does not stop invoicing. With posting on, the method itself is refused at checkout."""
 	rows = conn.get("payment_accounts") or []
 	label = _("Payment accounts")
 	if not rows:

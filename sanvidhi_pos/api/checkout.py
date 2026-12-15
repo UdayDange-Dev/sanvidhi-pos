@@ -60,12 +60,20 @@ def get_preview(transaction: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def confirm_checkout(transaction: str, preview_hash: str, request_id: str | None = None, payments=None) -> dict:
-	"""`payments` (sales): what was received, per business; each business must be paid exactly. Left out, the
-	payments saved during the review are used."""
+def confirm_checkout(transaction: str, preview_hash: str, request_id: str | None = None, payments=None, due_amount=None) -> dict:
+	"""`payments` (sales): what the customer paid, not per business; the server shares it. `due_amount`: the unpaid
+	rest the cashier confirmed; it must equal the server's own figure. Without `payments`, those saved during the
+	review are used."""
 	require_roles(SELL_ROLES)
 	with remote_errors():
-		return checkout_service.confirm(transaction, preview_hash, request_id, None if payments is None else parse_list(payments))
+		return checkout_service.confirm(transaction, preview_hash, request_id, None if payments is None else parse_list(payments), due_amount)
+
+
+@frappe.whitelist(methods=["POST"])
+def preview_payment(transaction: str, payments=None) -> dict:
+	"""How these payments would be shared between the businesses, and what remains due. Saves nothing."""
+	require_roles(SELL_ROLES)
+	return payment_service.preview_sale(_txn(transaction, write=True), parse_list(payments))
 
 
 @frappe.whitelist(methods=["POST"])
@@ -89,12 +97,13 @@ def get_status(transaction: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def record_payments(transaction: str, payments=None) -> dict:
-	"""Save or correct payments, or (on a return) refunds. Nothing is settled or sent to any site."""
+def record_payments(transaction: str, payments=None, due_amount=None) -> dict:
+	"""Save the payments of a checkout under review, correct those of a sale (managers), or record refunds."""
 	require_roles(SELL_ROLES)
 	txn = _txn(transaction, write=True)
-	rows = payment_service.record_payments(txn, parse_list(payments))
-	return {"payment_status": txn.payment_status, "payments": rows}
+	rows = payment_service.record_payments(txn, parse_list(payments), due_amount)
+	return {"payment_status": frappe.db.get_value(TXN, txn.name, "payment_status"), "payments": rows,
+		"tenders": payment_service.tenders_of(rows)}
 
 
 @frappe.whitelist(methods=["GET"])

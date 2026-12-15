@@ -13,7 +13,7 @@ from frappe import _
 from frappe.utils import flt
 
 from sanvidhi_pos.integrations.site_registry import site_names_map
-from sanvidhi_pos.services import invoice_service, payment_service
+from sanvidhi_pos.services import balance_service, invoice_service, payment_service
 
 BRAND = "Sanvidhi POS"
 TAGLINE = "One Checkout. Multiple Businesses. One Experience."
@@ -22,6 +22,7 @@ TAGLINE = "One Checkout. Multiple Businesses. One Experience."
 def get_receipt(txn) -> dict:
 	batches = invoice_service.batches_of(txn.name)
 	names = site_names_map({b.site_connection for b in batches})
+	balances = {} if txn.is_return else {r["site_connection"]: r for r in balance_service.sale_balances(txn)}
 	businesses, pending = [], []
 	for b in batches:
 		rows = invoice_service.site_items(txn, b.site_connection)
@@ -46,6 +47,8 @@ def get_receipt(txn) -> dict:
 			"grand_total": b.grand_total,
 			"rounded_total": b.rounded_total,
 			"outstanding_amount": b.outstanding_amount,
+			"collected": balances.get(b.site_connection, {}).get("at_sale"),
+			"remaining_due": balances.get(b.site_connection, {}).get("remaining"),
 		}
 		(businesses if b.status == "Submitted" else pending).append(entry)
 
@@ -76,7 +79,9 @@ def get_receipt(txn) -> dict:
 		"businesses": businesses,
 		"pending": pending,
 		"totals_by_currency": totals,
-		"payments": [{"mode_of_payment": p.mode_of_payment, "amount": p.amount, "reference_no": p.reference_no}
-			for p in txn.payments if payment_service.is_received(p)],
+		"payments": [{k: t[k] for k in ("mode_of_payment", "amount", "reference_no")}
+			for t in payment_service.tenders_of([p for p in txn.payments if payment_service.is_received(p)])],
+		"collected": flt(sum(flt(p.amount) for p in txn.payments if payment_service.is_received(p)), 3),
+		"due": flt(sum(r["remaining"] for r in balances.values()), 3) if txn.payment_status in ("Unpaid", "Partly Paid") else 0,
 		"notes": notes,
 	}

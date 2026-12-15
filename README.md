@@ -27,12 +27,13 @@ business's own ERPNext site**, through its REST API, and the customer gets one c
   original invoice on the original site.
 - **Cash counters** — opening float, cash in/out, cash sales and refunds, expected cash, counted cash and
   variance at closing, manager review. Drawer tracking only.
-- **Payments** — Cash, UPI, cards and bank transfer, split per business and taken at confirmation; managers mark them
-  settled. Nothing is posted to a business's accounts yet ([docs/payments.md](docs/payments.md)).
+- **Payments and dues** — Cash, UPI, cards and bank transfer. One payment is shared between the businesses in proportion to
+  what each is owed; the rest stays due and is collected later across all businesses. Payment Entries on the business
+  sites are optional and off by default ([docs/payment-allocation.md](docs/payment-allocation.md)).
 
 ## Pages
 
-Sanvidhi POS workspace → POS Home (dashboard) · POS Counter · POS Counter Management · Products · Customers · Transactions ·
+Sanvidhi POS workspace → POS Home (dashboard) · POS Counter · POS Counter Management · Products · Customers · Transactions · Collect Dues ·
 Invoice Recovery · Returns · Site Connections · POS Profiles · POS Counters · Settings · Customer Mappings ·
 Counter Sessions · Cash Movements · Operation Log.
 
@@ -44,6 +45,8 @@ Counter Sessions · Cash Movements · Operation Log.
 | [Configuration](docs/configuration.md) | Roles, settings, profiles, POS counters, customer mappings, scheduled jobs |
 | [Site connection guide](docs/site-connection-guide.md) | Connecting an ERPNext site; integration user and least-privilege roles |
 | [Checkout workflow](docs/checkout-workflow.md) | How a multi-site checkout, receipt and return work |
+| [Payments](docs/payments.md) | Payment methods, taking and settling payments, accounts |
+| [Payment allocation](docs/payment-allocation.md) | Sharing a payment between businesses, dues, Payment Entries, refunds |
 | [Error recovery](docs/error-recovery.md) | Failures, retries, idempotency, audit |
 | [Dashboard](docs/dashboard.md) | Dashboard figures, who sees what, workspace and design system |
 | [Cash counter](docs/cash-counter.md) | Counter sessions, cash in/out, closing, variance, review |
@@ -75,8 +78,8 @@ a running scheduler and worker.
   payments. Sanvidhi POS never sends rates or totals and never duplicates ERPNext logic.
 - **APIs only.** Remote sites are reached only through authenticated HTTPS APIs, never their databases.
 - **Configuration, not code.** No site URLs, companies, warehouses, price lists or credentials in code.
-- **Open decisions stay open.** Posting payments to a business's accounts, settlement between businesses and
-  cancellation of submitted invoices are not implemented until the business approves them
+- **Open decisions stay open.** Settlement between businesses, advances and cancellation of submitted invoices are
+  not implemented until the business approves them
   ([list](docs/architecture.md#9-open-business-decisions-not-implemented-by-design)).
 
 ## Security

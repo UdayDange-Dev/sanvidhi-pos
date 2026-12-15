@@ -158,6 +158,43 @@ def create_remote_customer(customer: str, site: str) -> dict:
 	return {"created": True, "remote_customer": remote["name"], "mapping": doc.name}
 
 
+def ensure_everywhere(customer: str, sites: list[str]) -> list[dict]:
+	"""Create or find the customer on every business. One result per business; a failure on one does not undo or
+	stop the others, and running it again only does what is missing.
+
+	state: linked (already known), created, choose (likely the same customer exists: the cashier links one; nothing
+	is merged), off (the business does not allow it), failed."""
+	from sanvidhi_pos.integrations.site_registry import site_names_map
+	from sanvidhi_pos.utils.exceptions import RemoteSiteError
+	from sanvidhi_pos.utils.locks import transaction_guard
+
+	if not frappe.db.exists("Customer", customer):
+		raise SanvidhiPOSError(_("Customer {0} does not exist.").format(customer))
+	names, out = site_names_map(sites), []
+	with transaction_guard(f"customer:{customer}"):
+		commit()
+		mapped = {m["site_connection"]: m for m in get_mappings(customer, sites) if m["mapped"]}
+		for site in sites:
+			row = {"site_connection": site, "site_name": names.get(site, site), "state": "linked", "message": None, "candidates": [],
+				"remote_customer": mapped.get(site, {}).get("remote_customer")}
+			if site not in mapped:
+				try:
+					get_connection(site, purpose="create_customer")
+				except SanvidhiPOSError as e:
+					row.update(state="off", message=str(e))
+				else:
+					try:
+						result = create_remote_customer(customer, site)
+						row.update(state="created" if result["created"] else "choose", remote_customer=result.get("remote_customer"),
+							candidates=result.get("candidates") or [], message=result.get("message"))
+					except (RemoteSiteError, SanvidhiPOSError) as e:
+						row.update(state="failed", message=str(e))
+						log_operation("Customer Create", "Failed", site=site, message=f"{customer}: {e}")
+						commit()
+			out.append(row)
+	return out
+
+
 def resolve_remote_customer(customer: str | None, conn) -> str:
 	"""The customer to put on this site's invoice, or raise CustomerMappingRequired."""
 	if not customer:

@@ -53,7 +53,7 @@ def search_transactions(query: str | None = None, status: str | None = None, fro
 	start, page_length = page_args(start, page_length)
 	rows = frappe.get_all(TXN, filters=filters, or_filters=or_filters,
 		fields=["name", "status", "is_return", "return_against", "customer_name", "posting_datetime", "cashier", "invoice_total",
-			"currency", "estimated_total", "sites_involved", "invoice_references", "payment_status", "return_status"],
+			"currency", "estimated_total", "sites_involved", "invoice_references", "payment_status", "return_status", "due_amount"],
 		order_by="creation desc, name desc", limit_start=start, limit_page_length=page_length + 1)
 	for r in rows:
 		r.payment_status = payment_service.status_label(r.payment_status)
@@ -62,8 +62,11 @@ def search_transactions(query: str | None = None, status: str | None = None, fro
 
 def _can_record_payment(txn) -> bool:
 	"""Correct the payments of a sale, or record the refunds of a return. A checkout under review is paid at the POS Counter."""
-	if txn.status not in payment_service.INVOICED_STATUSES or any(payment_service.is_locked(p) for p in txn.payments):
+	received = [p for p in txn.payments if payment_service.is_received(p)]
+	if txn.status not in payment_service.INVOICED_STATUSES or any(payment_service.is_final(p) for p in received):
 		return False
+	if received and not has_any_role(MANAGE_ROLES):
+		return False  # a correction
 	try:
 		require_transaction_access(txn, write=True)
 	except frappe.PermissionError:
@@ -90,10 +93,11 @@ def get_transaction(transaction: str) -> dict:
 	data = {
 		"doc": {k: txn.get(k) for k in ("name", "status", "is_return", "return_against", "pos_profile", "terminal", "cashier",
 			"customer", "customer_name", "posting_datetime", "payment_status", "return_status", "invoice_total", "currency",
-			"estimated_total", "total_qty", "invoice_references", "last_error", "prepared_on", "confirmed_on", "completed_on")},
+			"estimated_total", "total_qty", "collected_amount", "due_amount", "invoice_references", "last_error", "prepared_on", "confirmed_on", "completed_on")},
 		"items": [{k: r.get(k) for k in ("name", "site_connection", "item_code", "item_name", "qty", "uom", "discount_percentage",
 			"estimated_rate", "remote_rate", "remote_amount", "returned_qty", "invoice_batch")} for r in txn.items],
 		"payments": payment_service.payment_rows(txn),
+		"tenders": payment_service.tenders_of(txn.payments),
 		"due": list(payment_service.amounts_due(txn).values()),
 		"can_settle": has_any_role(MANAGE_ROLES) and txn.status in payment_service.INVOICED_STATUSES,
 		"status": checkout_service.status_payload(txn),
@@ -103,6 +107,7 @@ def get_transaction(transaction: str) -> dict:
 		"can_return": has_any_role(MANAGE_ROLES) and not txn.is_return and txn.status in ("Completed", "Partially Completed"),
 		"can_record_payment": _can_record_payment(txn),
 		"can_release": _can_release(txn),
+		"can_manage": has_any_role(MANAGE_ROLES),
 	}
 	data["doc"]["payment_status"] = payment_service.status_label(txn.payment_status)
 	if has_any_role(MANAGE_ROLES | {AUDITOR}):
@@ -137,6 +142,9 @@ RECOVERY = {
 	"batches": ("Sanvidhi Invoice Batch", {"status": ["in", ["Failed", "Submitting"]]},
 		["name", "transaction", "site_connection", "batch_type", "status", "error_type", "last_error", "attempts",
 			"max_attempts", "next_retry_on", "last_attempt_on", "remote_invoice", "grand_total", "currency"]),
+	"payments": ("Sanvidhi POS Payment", {"posting_status": ["in", ["Failed", "Outcome Unknown", "Posting"]]},
+		["name", "parent", "parenttype", "intended_site", "mode_of_payment", "amount", "remote_invoice", "posting_status", "posting_error",
+			"posting_attempts", "last_posting_attempt"]),
 	"transactions": (TXN, {"status": ["in", ["Partially Completed", "Failed", "Processing"]]},
 		["name", "status", "customer_name", "posting_datetime", "invoice_references", "last_error", "is_return"]),
 }
@@ -154,7 +162,7 @@ def recovery_queue(section: str | None = None, start=0, page_length=50) -> dict:
 	"""Batches needing attention and transactions not fully completed, a page at a time.
 
 	Without `section`: the first page of both lists (keys batches / transactions, as before) plus
-	batches_more / transactions_more and their totals. With section="batches" or "transactions": the
+	batches_more / transactions_more and their totals. With section="batches", "payments" or "transactions": the
 	next page of that list only, as {rows, has_more, total}."""
 	require_roles(MANAGE_ROLES | {AUDITOR})
 	start, page_length = page_args(start, page_length)

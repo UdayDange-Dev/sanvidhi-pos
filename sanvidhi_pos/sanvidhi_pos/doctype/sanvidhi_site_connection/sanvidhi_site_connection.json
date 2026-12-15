@@ -36,6 +36,7 @@
   "update_stock",
   "sb_payment_accounts",
   "payment_accounts",
+  "post_payments",
   "sb_features",
   "product_sync_enabled",
   "customer_sync_enabled",
@@ -224,11 +225,18 @@
    "label": "Payment Accounts"
   },
   {
-   "description": "Where each payment method is kept in this business's books. Checked on the business site. Nothing is posted to these accounts yet.",
+   "description": "Where each payment method is kept in this business's books. Checked on the business site.",
    "fieldname": "payment_accounts",
    "fieldtype": "Table",
    "label": "Payment Accounts",
    "options": "Sanvidhi Site Payment Account"
+  },
+  {
+   "fieldname": "post_payments",
+   "fieldtype": "Check",
+   "label": "Post Payments to ERPNext",
+   "default": "0",
+   "description": "Off: payments are only recorded in the POS. On: every payment recorded from then on creates a submitted Payment Entry on the business site. Earlier payments are never posted."
   },
   {
    "fieldname": "sb_features",
@@ -313,7 +321,7 @@
  "index_web_pages_for_search": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-15 20:00:00.000000",
+ "modified": "2026-12-16 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi Site Connection",

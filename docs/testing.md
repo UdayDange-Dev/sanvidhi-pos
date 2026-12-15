@@ -19,10 +19,9 @@ Enable tests on a **development** site once:
 bench --site sanvidhi.localhost set-config allow_tests True
 ```
 
-**Never run the tests on a site while its counter is in use.** Every test clears the site's Redis cache, which also
-removes the locks of real checkouts: they stop with "lost its hold on the transaction" and have to be repeated. Real
-sales in turn can make a test fail with "Record has changed since last read". Use a separate test site. For the same
-reason, run `bench migrate` and `bench clear-cache` only while no checkout is in progress.
+**Do not run the tests on a site while its counter is in use.** Every test clears the site's Redis cache. Checkout locks
+survive that (`persistent_cache_keys` in `hooks.py`), but real sales can make a test fail with "Record has changed since
+last read", and open pages become slow. Use a separate test site.
 
 Run everything, or one module at a time (recommended on machines with little memory):
 
@@ -38,7 +37,10 @@ bench --site sanvidhi.localhost run-tests --module sanvidhi_pos.tests.test_check
 | `test_products` | 11 | Aggregation of both sites, same item code as two products, price and stock from the site, missing price not invented, search/filters/pagination, permitted sites only, barcode, resync, live refresh, an unavailable site does not break others, sync pagination. |
 | `test_cart` | 14 | Multi-site cart keeps identity, browser prices ignored, quantity merge, UOM conversion, invalid lines, discount limit, disabled site, edit only while Draft, hold/restore/discard; customer mapping per site and verified, never silently replaced, likely duplicates refused, create when absent, unmapped customer blocks that site. |
 | `test_checkout` | 20 | Single- and multi-site invoices, receipt, one and several site failures, retry of only the failed site without duplicates, timeout after submit and on draft insert reconciled, site down at prepare, duplicate confirm, preview hash, price change after confirm not submitted, stock shortage, back-to-cart/cancel delete drafts, completed transaction not cancellable, recovery of stuck processing, audit records. |
-| `test_payments` | 29 | Default methods and the Wire Transfer rename, each business paid exactly at confirmation, split payments, transaction IDs, pending and failed payments, retries and repeated confirmation record nothing twice, settling (managers only, cash after a reviewed session), posting status separate, corrections logged, refunds, account mapping validated per company with no guessed account. |
+| `test_payments` | 29 | Default methods and the Wire Transfer rename, payments shared at confirmation, split payments, transaction IDs, pending and failed payments, retries and repeated confirmation record nothing twice, settling (managers only, cash after a reviewed session), posting status separate, corrections logged, refunds, account mapping validated per company with no guessed account. |
+| `test_allocation` | 11 | The calculation alone: the approved examples, rounding, caps and redistribution, currencies with 0 and 3 decimals, several tenders, oldest invoice first, random amounts that must always add up, the derived allocation status. |
+| `test_dues` | 32 | Sales with a due, walk-in paid in full, the confirmed due amount, collecting across businesses, changed balances, repeated requests, a business that does not answer, reversal, refunds, cash from dues in the drawer, customers on every business, permissions. |
+| `test_posting` | 20 | Payment Entries: off by default, only payments recorded while on, created once after timeouts, failures and recovery, refunds, linking an entry made by hand; a receipt and a refund against the ERPNext of the development site, rolled back. |
 | `test_returns` | 7 | Routing to the original site and invoice, quantity limits and duplicate prevention, original must be completed, foreign lines refused, unsubmitted site lines not returnable, returns disabled on profile, full return. |
 | `test_counter` | 34 | Opening and input validation, duplicate active session prevented, cash in and cash out, cash out needing a manager when the cashier limit is 0, cash sales counted and non-cash excluded, no double counting, unallocated cash not split between businesses, checkout refused without an open session (POS counter and profile switches), cash on a failed checkout not counted, refunds, expected closing balance and variance, notes required only on a variance, close blocked while a checkout is in progress, closed session immutable, corrections as adjustment records, role permissions, direct inserts refused, audit history, multiple POS counters and cashiers, partial-checkout recovery leaves a closed session unchanged. |
 
@@ -51,7 +53,7 @@ The mobile layout of the counting dialogs (390px) is checked in a browser run, n
 | `test_concurrency` | 7 | A second prepare, a cart edit, confirm, back-to-cart, cancel or discard arriving while a prepare is talking to a business site is refused; a second confirm during submission and a second retry are refused; one draft and one invoice per site afterwards; the lock is released after success and failure; preview expiry skips a transaction in use and re-checks its state under the lock. |
 | `test_lock_heartbeat` | 9 | Against real Redis: the lock outlasts the longest remote call; it is renewed immediately before every request; an action longer than several lock lifetimes keeps it; after the lock expires and another worker takes it, no further request is sent, the successor's lock is neither renewed nor released, and the loss is logged without the token; Redis failing during renewal stops the action; expiry after the last request is logged, not raised; a failing audit log does not hide the loss; a crashed worker's lock expires and recovery replaces drafts without duplicates. |
 
-All **214 tests** pass (Frappe 16.65.0, ERPNext 16.63.0, Python 3.14).
+All **277 tests** pass (Frappe 16.65.0, ERPNext 16.63.0, Python 3.14).
 
 ## Acceptance run against real ERPNext (development only)
 

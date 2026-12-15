@@ -41,13 +41,15 @@ accounting and payments.
 | Sanvidhi POS Terminal | Master | A **POS counter**: a physical counter bound to a profile. Shown as "POS Counter" in Desk; the DocType name is kept for compatibility (see below). |
 | Sanvidhi POS Transaction | Transaction | One checkout (sale or return). A Draft transaction *is* the saved cart. |
 | Sanvidhi POS Transaction Item | Child | One cart line, keeping its source site and remote item identity. |
-| Sanvidhi POS Payment | Child | A payment for one business, with its status and its separate ERPNext posting status. Not sent to a business site yet. |
+| Sanvidhi POS Payment | Child | One tender's part for one invoice, of a sale, return or due collection, with its status, its allocation and its separate ERPNext posting status. |
+| Sanvidhi Due Collection | Transaction | Money collected later for unpaid invoices. Written only by the due service; never edited or deleted, only reversed. |
+| Sanvidhi Due Collection Invoice | Child | One unpaid invoice of a collection: due before, allocated, remaining. |
 | Sanvidhi Invoice Batch | Transaction | The work for one business site inside one transaction: one remote Sales Invoice (or return), its idempotency key, status, remote totals and taxes, attempts. |
 | Sanvidhi Customer Mapping | Master | Local Customer ↔ customer on one business site. Never merged automatically. |
 | Sanvidhi Product Cache | Cache | Read-only copy of business-site items, prices and stock for fast search. Unique per (site, item code). |
 | Sanvidhi POS Counter Session | Transaction (submittable) | One drawer period of a POS counter: opening float, live and frozen closing figures, variance, review. |
 | Sanvidhi POS Cash Movement | Transaction (submittable) | Cash In, Cash Out or signed Adjustment against a session. |
-| Sanvidhi Counter Session Business | Child | Cash sales and refunds per business site in a closed session. |
+| Sanvidhi Counter Session Business | Child | Cash sales, cash from dues and refunds per business site in a closed session. |
 | Sanvidhi Operation Log | Log | Audit trail of every remote call and state change. No secrets, no payloads. |
 
 Terminology: users see **POS Counter** everywhere. The DocType keeps its original name `Sanvidhi POS Terminal`
@@ -58,7 +60,7 @@ Terminology: users see **POS Counter** everywhere. The DocType keeps its origina
 Refinements to the originally proposed list:
 
 - **POS Invoice Allocation** is not a separate DocType: an item row's `invoice_batch` link is the allocation.
-- **POS Payment Allocation** is the `Sanvidhi POS Payment` child table, which records but does not allocate, because allocation between businesses is an unapproved decision (§7).
+- **POS Payment Allocation** is the `Sanvidhi POS Payment` child table: each row is the part of one tender for one invoice (§7).
 - **Returns** reuse `Sanvidhi POS Transaction` with `is_return` and `return_against`, the same pattern ERPNext uses for Sales Invoice returns.
 
 ## 3. Identity
@@ -114,15 +116,23 @@ routes to the **original batch's site and original invoice**. The remote return 
 and submitted, using the same batch, marker and reconciliation machinery. Returnable quantity is the original
 quantity minus every non-cancelled, non-failed return, so a line cannot be returned twice.
 
-## 7. Payments — recorded, not posted
+## 7. Payments and dues
 
-See [payments.md](payments.md). Approved rules: each business's invoice is paid in full at confirmation (no credit
-sales), a payment covering several businesses is split, and only managers mark payments as settled.
+See [payment-allocation.md](payment-allocation.md) and [payments.md](payments.md). Approved rules: one payment is
+shared in proportion to what is outstanding at each business, the customer owes what is not paid, and only managers
+correct or settle payments.
 
-- Remote invoices are ordinary (non-POS) Sales Invoices. No Payment Entry is created yet, so they stay
-  **outstanding** on each site. The approved design posts one Payment Entry per payment, off by default per site.
+| Service | Responsibility |
+|---|---|
+| `allocation_service` | The calculation. Pure, in whole minor units. Nothing else calculates a share. |
+| `payment_service` | Payments of a sale and refunds of a return; corrections; settling. |
+| `balance_service` | What is collected, credited, refunded and due per business. Derived, so it cannot drift. |
+| `due_service` | Live balances, collections and reversals. |
+| `posting_service` | One Payment Entry per payment row, once. Off by default per site. |
+
+- Remote invoices are ordinary (non-POS) Sales Invoices. While posting is off they stay **outstanding** on each site.
 - Payment status and ERPNext posting status are separate fields; neither changes the other.
-- No money is moved or allocated between businesses.
+- No money is moved between businesses.
 - Cash is tied to the cashier's **counter session** so the drawer can be reconciled ([cash-counter.md](cash-counter.md)).
 
 ## 8. Security
@@ -146,8 +156,9 @@ sales), a payment covering several businesses is split, and only managers mark p
 ## 9. Open business decisions (not implemented, by design)
 
 1. Intercompany settlement, when one business collects money for another.
-2. Activating Payment Entry posting on each business site (design approved, not implemented).
+2. Activating Payment Entry posting on each business site (implemented, switched off).
 3. Cancellation of submitted invoices (currently only returns/credit notes are supported).
 4. Rounding/consolidated "grand total" across businesses with different currencies (receipt shows per-business totals).
 5. Customer master policy: which site is the source of truth for customer details.
-6. Posting refunds of credit notes to each business site.
+6. Accepting advances or overpayments (refused now).
+7. Cancelling a posted Payment Entry from the POS (done in the business's ERPNext now).

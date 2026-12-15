@@ -32,7 +32,8 @@ SAFE_FIELDS = (
 def get_connection(site: str, *, purpose: str | None = None):
 	"""Return the site connection, checking it may be used for `purpose`.
 
-	purpose: None (any read), "invoice", "products", "customers", "create_customer".
+	purpose: None (any read), "invoice", "dues" (read balances), "payments" (create Payment Entries), "products",
+	"customers", "create_customer".
 	"""
 	if not site or not frappe.db.exists(DOCTYPE, site):
 		raise SiteUnavailableError(_("Business site {0} is not configured.").format(site or ""))
@@ -40,8 +41,10 @@ def get_connection(site: str, *, purpose: str | None = None):
 	if not conn.enabled:
 		raise SiteUnavailableError(_("Business site {0} is disabled.").format(conn.site_name))
 
-	if purpose == "invoice":
-		if not conn.invoice_creation_enabled:
+	if purpose == "payments" and not conn.post_payments:
+		raise SiteUnavailableError(_("Posting payments is switched off for {0}.").format(conn.site_name))
+	if purpose in ("invoice", "dues", "payments"):
+		if purpose == "invoice" and not conn.invoice_creation_enabled:
 			raise SiteUnavailableError(_("Invoice creation is switched off for {0}.").format(conn.site_name))
 		if conn.connection_status != "Connected":
 			raise SiteUnavailableError(_("{0} has not passed a connection test. Test the connection first.").format(conn.site_name))

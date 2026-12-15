@@ -395,12 +395,34 @@ div.spos-count { container-type: inline-size; }
 .spos-pay-row.is-failed [data-f="amount"] { text-decoration: line-through; color: var(--text-muted); }
 .spos-pay-remove { width: 36px; height: 36px; padding: 0; font-size: 18px; line-height: 1; }
 .spos-pay-problem { min-height: 20px; }
+.spos-pay-row.no-status { grid-template-columns: minmax(120px, 1.2fr) minmax(90px, 1fr) minmax(130px, 1.6fr) 36px; }
+.spos-pay-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid var(--border-color); }
+.spos-pay-head b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.spos-pay-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.spos-pay-alloc.is-stale { opacity: 0.5; }
+.spos-pay-confirm { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--border-color); border-radius: var(--spos-radius); background: var(--subtle-fg); cursor: pointer; }
+.spos-pay-confirm input { margin-top: 3px; flex: none; }
+.spos-pay-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.spos-table-wrap.is-stacked .spos-pay-actions { justify-content: flex-end; }
+.spos-alloc td.text-right { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.spos-alloc td.text-right .spos-muted { white-space: normal; }
+.spos-nowrap { white-space: nowrap; }
+.spos-preview-head > b { flex: none; white-space: nowrap; }
+.spos-alloc tr.is-invoice td { border-top: 0; color: var(--text-muted); font-size: var(--text-sm); }
+.spos-alloc tr.is-total td { font-weight: 600; border-top: 2px solid var(--border-color); }
+.spos-alloc-invoice { padding-left: 12px; overflow-wrap: anywhere; }
+.spos-table tr.is-reversed td { opacity: 0.6; }
+.spos-table tr.is-reversed td:nth-child(3) { text-decoration: line-through; }
+.spos-due-total { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; margin: 4px 0 12px; }
+.spos-due-total b { font-size: 24px; font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) {
 	.spos-pay-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; padding-bottom: 10px; border-bottom: 1px solid var(--border-color); }
 	.spos-pay-row .form-control, .spos-pay-remove { height: 44px; }
 	.spos-pay-row [data-f="ref"] { grid-column: 1; grid-row: 2; }
 	.spos-pay-row [data-f="status"] { grid-column: 2; grid-row: 2; }
 	.spos-pay-remove { width: 44px; grid-column: 3; grid-row: 1; }
+	.spos-pay-row.no-status { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; }
+	.spos-pay-row.no-status [data-f="ref"] { grid-column: 1 / 3; }
 }
 .spos-count-views { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-top: 16px; }
 .spos-count-view h6 { margin-bottom: 6px; }

@@ -30,6 +30,8 @@
   "estimated_total",
   "cb_totals",
   "invoice_total",
+  "collected_amount",
+  "due_amount",
   "currency",
   "sb_invoices",
   "sites_involved",
@@ -134,7 +136,7 @@
    "fieldname": "payment_status",
    "fieldtype": "Select",
    "label": "Payment Status",
-   "options": "Not Recorded\nRecorded\nPartly Settled\nSettled\nRecorded (Not Settled)",
+   "options": "Not Recorded\nUnpaid\nPartly Paid\nRecorded\nPartly Settled\nSettled\nRecorded (Not Settled)",
    "read_only": 1
   },
   {
@@ -189,6 +191,21 @@
    "read_only": 1
   },
   {
+   "fieldname": "collected_amount",
+   "fieldtype": "Currency",
+   "label": "Collected at Sale",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "due_amount",
+   "fieldtype": "Currency",
+   "label": "Remaining Due",
+   "options": "currency",
+   "description": "What the customer still owes on these invoices, as known to this POS.",
+   "read_only": 1
+  },
+  {
    "fieldname": "currency",
    "fieldtype": "Data",
    "label": "Currency",
@@ -218,7 +235,7 @@
   {
    "fieldname": "sb_payments",
    "fieldtype": "Section Break",
-   "label": "Payments (recorded, not settled)"
+   "label": "Payments"
   },
   {
    "fieldname": "payments",
@@ -302,7 +319,7 @@
  "index_web_pages_for_search": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-15 20:00:00.000000",
+ "modified": "2026-12-16 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS Transaction",

@@ -122,15 +122,15 @@ class SanvidhiTestCase(IntegrationTestCase):
 		return frappe.get_doc("Sanvidhi POS Transaction", name)
 
 
-def confirm(name: str, preview_hash: str, request_id: str | None = None, payments=None) -> dict:
+def confirm(name: str, preview_hash: str, request_id: str | None = None, payments=None, due_amount=None) -> dict:
 	"""Confirm a checkout. A sale without payments is paid in full by UPI, which leaves the drawer alone."""
 	from sanvidhi_pos.services import checkout_service, payment_service
 
 	txn = frappe.get_doc("Sanvidhi POS Transaction", name)
 	if payments is None and not txn.is_return and not txn.payments and txn.status == "Pending":
-		payments = [{"mode_of_payment": UPI, "amount": d["amount"], "intended_site": site}
-			for site, d in payment_service.amounts_due(txn).items() if d["amount"]]
-	return checkout_service.confirm(name, preview_hash, request_id, payments)
+		total = sum(d["amount"] for d in payment_service.amounts_due(txn).values())
+		payments = [{"mode_of_payment": UPI, "amount": total}] if total else []
+	return checkout_service.confirm(name, preview_hash, request_id, payments, due_amount)
 
 
 def make_customer(customer_name: str) -> str:
