@@ -1,0 +1,112 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-16 02:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "action",
+  "amount",
+  "voucher_type",
+  "voucher",
+  "document",
+  "payment",
+  "payment_parent",
+  "site_outstanding",
+  "reason",
+  "decided_by",
+  "decided_on"
+ ],
+ "fields": [
+  {
+   "fieldname": "action",
+   "fieldtype": "Select",
+   "label": "Decision",
+   "read_only": 1,
+   "options": "Linked\nIndependent\nBefore Collection\nReleased",
+   "in_list_view": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Float",
+   "label": "Amount",
+   "read_only": 1,
+   "in_list_view": 1,
+   "precision": "3"
+  },
+  {
+   "fieldname": "voucher_type",
+   "fieldtype": "Data",
+   "label": "Voucher Type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "voucher",
+   "fieldtype": "Data",
+   "label": "Voucher on Business Site",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "document",
+   "fieldtype": "Data",
+   "label": "Invoice or Credit Note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "payment",
+   "fieldtype": "Data",
+   "label": "POS Payment",
+   "read_only": 1
+  },
+  {
+   "fieldname": "payment_parent",
+   "fieldtype": "Data",
+   "label": "Sale or Collection",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "site_outstanding",
+   "fieldtype": "Float",
+   "label": "Outstanding on the Site",
+   "read_only": 1,
+   "precision": "3"
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "read_only": 1,
+   "in_list_view": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "decided_by",
+   "fieldtype": "Link",
+   "label": "Decided By",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "decided_on",
+   "fieldtype": "Datetime",
+   "label": "Decided On",
+   "read_only": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-16 02:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sanvidhi POS",
+ "name": "Sanvidhi Payment Reconciliation Decision",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "ASC",
+ "states": []
+}

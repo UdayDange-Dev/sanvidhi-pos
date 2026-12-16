@@ -46,6 +46,7 @@
 		Confirmed: "green",
 		"Recovery Required": "red",
 		Reconciled: "green",
+		"Reconciliation Required": "red",
 	};
 
 	function call(method, args, opts = {}) {

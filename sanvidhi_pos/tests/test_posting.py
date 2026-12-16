@@ -6,6 +6,7 @@
 from unittest.mock import patch
 
 import frappe
+import frappe.client
 from frappe.utils import add_to_date, flt, now_datetime, today
 
 from sanvidhi_pos.api import dues as dues_api
@@ -244,19 +245,19 @@ class TestPosting(PostingTestCase):
 			{**base, "name": "PE-PARTY", "party": "Walk-in ASFSL", "references": full}, {**base, "name": "PE-DRAFT", "docstatus": 0, "references": full}]
 		self.asfsl._find_invoice("OLD-A")["outstanding_amount"] = 300
 		with self.assertRaises(frappe.PermissionError):
-			dues_api.link_payment_entry(DUE, doc.name, row.name, "PE-OK")
+			dues_api.link_payment_entry(DUE, doc.name, row.name, "PE-OK", "Same receipt number")
 		frappe.set_user(MANAGER)
 		for bad in ("PE-LOW", "PE-PARTY", "PE-DRAFT", "PE-NONE", ""):
 			with self.subTest(bad=bad), self.assertRaises(SanvidhiPOSError):
-				dues_api.link_payment_entry(DUE, doc.name, row.name, bad)
-		dues_api.link_payment_entry(DUE, doc.name, row.name, "PE-OK")
+				dues_api.link_payment_entry(DUE, doc.name, row.name, bad, "Same receipt number")
+		dues_api.link_payment_entry(DUE, doc.name, row.name, "PE-OK", "Same receipt number")
 		self.assertEqual(frappe.db.get_value(PAYMENT, row.name, ["posting_status", "remote_payment_entry"]), ("Posted", "PE-OK"))
 		frappe.set_user(CASHIER)
 		self.assertEqual(self.due_by_site(), {ASFSL: 300, SAI: 200})
 		second = self.collect([{"mode_of_payment": UPI, "amount": 500}])
 		frappe.set_user(MANAGER)
 		with self.assertRaises(SanvidhiPOSError):  # the same entry cannot cover another payment
-			dues_api.link_payment_entry(DUE, second.name, second.payments[0].name, "PE-OK")
+			dues_api.link_payment_entry(DUE, second.name, second.payments[0].name, "PE-OK", "Same receipt number")
 
 	def test_refund_entry_and_return_waits_for_posting(self):
 		self.open(cash=0)
@@ -307,6 +308,24 @@ class TestPayloadOnRealERPNext(PostingTestCase):
 		entry = post(invoice, 600, False)
 		self.assertEqual((flt(invoice.outstanding_amount), flt(entry.unallocated_amount), entry.docstatus), (total - 600, 0, 1))
 		from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
+
+		from sanvidhi_pos.services import reconciliation_service as rec
+
+		class Local:
+			"""The list call of the review, answered by this ERPNext instead of a remote one."""
+
+			def get_all_pages(self, doctype, *, fields, filters, order_by, operation=None, max_rows=0):
+				return frappe.parse_json(frappe.as_json(frappe.client.get_list(doctype, fields=fields, filters=filters, order_by=order_by, limit_page_length=200)))
+
+		other = frappe.copy_doc(invoice)
+		other.insert()
+		other.reload()
+		other.submit()
+		extra = post(other, 100, False)
+		found = rec._entries(Local(), frappe._dict(company=company.name, site_name="Local"), [invoice.name, other.name])
+		self.assertEqual({d: {n: e["amount"] for n, e in v.items()} for d, v in found.items()}, {invoice.name: {entry.name: 600}, other.name: {extra.name: 100}})
+		extra.cancel()
+		self.assertNotIn(other.name, rec._entries(Local(), frappe._dict(company=company.name, site_name="Local"), [invoice.name, other.name]))
 
 		note = make_sales_return(invoice.name)
 		note.insert()

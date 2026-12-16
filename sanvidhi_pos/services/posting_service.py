@@ -25,10 +25,12 @@ from sanvidhi_pos.integrations import payment_accounts
 from sanvidhi_pos.integrations import remote_payment_service as remote
 from sanvidhi_pos.integrations.erpnext_site_client import SiteClient
 from sanvidhi_pos.integrations.site_registry import get_connection
+from sanvidhi_pos.services import reconciliation_service
 from sanvidhi_pos.services.balance_service import BATCH, DUE, NOT_COUNTED, PAYMENT, TXN
 from sanvidhi_pos.utils.audit import log_operation
 from sanvidhi_pos.utils.db import commit
 from sanvidhi_pos.utils.exceptions import InvalidStateError, RemoteSiteError, SanvidhiPOSError
+from sanvidhi_pos.utils.idempotency import marker
 from sanvidhi_pos.utils.permissions import MANAGE_ROLES, require_roles
 from sanvidhi_pos.utils.validators import clean_text
 
@@ -131,6 +133,8 @@ def post(name: str, manual: bool = False) -> str | None:
 		else:  # after the request left, no answer is not a "no"
 			state = "Outcome Unknown" if sending else "Not Posted"
 		_failed(row, state, str(e))
+	except reconciliation_service.PostingMustWait as e:
+		_failed(row, "Not Posted", str(e))
 	except SanvidhiPOSError as e:
 		_failed(row, "Failed", str(e))
 	commit()
@@ -171,6 +175,7 @@ def _build(client, conn, row) -> dict:
 	refund = _is_refund(row)
 	invoice = client.get_doc("Sales Invoice", row.remote_invoice, operation="Payment Posting")
 	_check_invoice(conn, invoice, row, refund)
+	reconciliation_service.check_before_posting(client, conn, invoice, refund, row.name)
 	account = next((a for a in conn.payment_accounts if a.mode_of_payment == row.mode_of_payment), None)
 	if not account:
 		raise SanvidhiPOSError(_("{0} has no account for {1}. Set it on the Site Connection.").format(conn.site_name, row.mode_of_payment))
@@ -214,7 +219,7 @@ def auto_post() -> None:
 	now = now_datetime()
 	for r in frappe.get_all(PAYMENT, filters={"posting_due": 1, "posting_status": ["in", ["Not Posted", "Outcome Unknown"]], "status": ["not in", NOT_COUNTED],
 		"intended_site": ["in", list(conns)], "remote_invoice": ["is", "set"]}, fields=["name", "intended_site", "posting_attempts", "last_posting_attempt", "recorded_on"],
-		order_by="recorded_on asc", limit=100):
+		order_by="recorded_on asc, parent asc, idx asc", limit=100):
 		conn, tries = conns[r.intended_site], int(r.posting_attempts or 0)
 		if not tries:
 			ready = get_datetime(r.recorded_on) < add_to_date(now, minutes=-FIRST_ATTEMPT_AFTER_MINUTES)
@@ -253,9 +258,13 @@ def retry(parenttype: str, parent: str, payment: str) -> str:
 	return state
 
 
-def link_entry(parenttype: str, parent: str, payment: str, payment_entry: str) -> None:
-	"""Record that a payment was entered in ERPNext by hand. Read-only on the site: the entry must fit the payment."""
+def link_entry(parenttype: str, parent: str, payment: str, payment_entry: str, reason: str) -> str:
+	"""Record that a payment was entered in ERPNext by hand. Read-only on the site: the entry must fit the payment.
+	Returns the invoice or credit note."""
 	require_roles(MANAGE_ROLES)
+	reason = clean_text(reason, 500)
+	if not reason:
+		raise SanvidhiPOSError(_("Enter the reason: how do you know that this is the same money?"))
 	row = _row_of(parenttype, parent, payment)
 	name = clean_text(payment_entry, 140)
 	if not name:
@@ -272,6 +281,10 @@ def link_entry(parenttype: str, parent: str, payment: str, payment_entry: str) -
 	wanted = "Pay" if _is_refund(row) else "Receive"
 	if entry.get("company") != conn.company or entry.get("payment_type") != wanted or (_customer(row) and entry.get("party") != _customer(row)):
 		raise SanvidhiPOSError(_("{0} has another company, customer or direction than this payment.").format(name))
+	party_currency = entry.get("paid_to_account_currency" if wanted == "Pay" else "paid_from_account_currency")
+	currency = frappe.db.get_value(parenttype, parent, "currency")
+	if party_currency and currency and party_currency != currency:
+		raise SanvidhiPOSError(_("{0} is in {1}, the payment is in {2}.").format(name, party_currency, currency))
 	allocated = sum(abs(flt(r.get("allocated_amount"))) for r in entry.get("references") or [] if r.get("reference_name") == invoice)
 
 	commit()
@@ -285,5 +298,43 @@ def link_entry(parenttype: str, parent: str, payment: str, payment_entry: str) -
 		raise SanvidhiPOSError(_("{0} pays {1} of invoice {2}, of which {3} is already linked. It does not cover {4}.").format(
 			name, flt(allocated), invoice, flt(used), flt(row.amount)))
 	_write(row, {"posting_status": "Posted", "remote_payment_entry": name, "remote_invoice": invoice, "posted_on": now_datetime(), "posting_error": None})
-	log_operation("Payment Entry Linked", "Info", site=conn.name, transaction=parent, message=f"{row.mode_of_payment} {flt(row.amount)} -> {name} for {invoice}")
+	reconciliation_service.record_decision(conn.name, _original(row, invoice), "Linked", reason, amount=row.amount, voucher_type="Payment Entry", voucher=name,
+		document=invoice, payment=row, values={"remote_customer": entry.get("party")})
 	commit()
+	return invoice
+
+
+def _original(row, document: str) -> str:
+	"""The invoice a payment or refund belongs to."""
+	if _is_refund(row):
+		return frappe.db.get_value(BATCH, {"transaction": row.parent, "site_connection": row.intended_site, "status": "Submitted"}, "return_against_invoice") or document
+	return document
+
+
+def release_entry(parenttype: str, parent: str, payment: str, reason: str) -> str:
+	"""Undo a link: the entry was cancelled on the site or pays something else there, or it was linked by mistake.
+	An entry that the POS created and that is still valid there stays linked. Returns the invoice or credit note."""
+	require_roles(MANAGE_ROLES)
+	row = _row_of(parenttype, parent, payment)
+	reason = clean_text(reason, 500)
+	if not reason:
+		raise SanvidhiPOSError(_("Enter the reason."))
+	if row.posting_status != "Posted" or row.status in NOT_COUNTED:
+		raise InvalidStateError(_("This payment is not linked to a Payment Entry."))
+	conn = get_connection(row.intended_site, purpose="dues")
+	name, document = row.remote_payment_entry, row.remote_invoice
+	entry = remote.fetch(SiteClient(conn, transaction=parent), name)
+	pays = bool(entry) and int(entry.get("docstatus") or 0) == 1 and any(r.get("reference_name") == document for r in entry.get("references") or [])
+	if pays and marker(row.idempotency_key or "") in (entry.get("remarks") or ""):
+		raise InvalidStateError(_("{0} was created by the POS for this payment and is still valid on {1}. If it is wrong, cancel it there first.").format(name, conn.site_name))
+	commit()
+	frappe.db.get_value(CONN, conn.name, "name", for_update=True)
+	row = _row_of(parenttype, parent, payment)
+	if row.posting_status != "Posted" or row.remote_payment_entry != name:
+		raise InvalidStateError(_("This payment has just changed. Reload the page."))
+	_write(row, {"posting_status": "Failed" if row.posting_due else "Not Posted", "remote_payment_entry": None, "posted_on": None,
+		"posting_error": _("Released from {0}: {1}").format(name, reason)[:1000]})
+	reconciliation_service.record_decision(conn.name, _original(row, document), "Released", reason, amount=row.amount, voucher_type="Payment Entry", voucher=name,
+		document=document, payment=row)
+	commit()
+	return document

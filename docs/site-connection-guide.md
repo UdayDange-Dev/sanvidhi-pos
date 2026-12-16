@@ -107,6 +107,10 @@ After the connection works, *Actions → Set Payment Accounts* maps each payment
 account of this business. The integration user needs read access to **Account** and **Mode of Payment**
 (*Accounts User* has both).
 
+**Collecting dues** reads Customer, Sales Invoice and, for partly paid invoices, **Payment Entry** (read access, also while
+posting is off; *Journal Entry* only when one has to be confirmed). *Accounts User* has them. Without this access the
+dues of that business cannot be collected.
+
 Payments are sent to these accounts only after an administrator switches on **Post Payments to ERPNext** (default off).
 The integration user then also needs to read, create and submit **Payment Entry** (*Accounts User* has this). See
 [payment-allocation.md](payment-allocation.md#9-payment-entries-on-the-business-sites).

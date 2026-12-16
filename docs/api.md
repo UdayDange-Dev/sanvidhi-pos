@@ -86,15 +86,18 @@ overlap or skip a row.
 
 | Endpoint | Method | Roles | Purpose |
 |---|---|---|---|
-| `get_balances(customer, pos_profile?, exclude?)` | GET | SELL + profile | Unpaid invoices of the customer, read live from every business, with `total_due`, `blocked` (businesses that did not answer) and `balance_hash`. `exclude`: managers only. |
-| `preview(balance_hash, payments)` | POST | SELL | How the payments would be shared per business and invoice. Saves nothing. |
+| `get_balances(customer, pos_profile?, exclude?)` | GET | SELL + profile | Unpaid invoices of the customer, read live from every business, with `total_due`, `blockers` (`[{site_connection, invoice?, kind, message}]`: nothing can be collected while there is one), `excluded` and `balance_hash`. `exclude` (managers only): `[{site_connection, invoice?, reason}]`. |
+| `preview(balance_hash, payments)` | POST | SELL | How the payments would be shared per business and invoice. Saves nothing. Refused while there is a blocker. |
 | `collect(customer, balance_hash, request_id, payments, pos_profile?, terminal?, exclude?)` | POST | SELL + profile | Read the balances again and record the collection, or refuse if they changed. Idempotent per `request_id`. |
 | `list_collections(query?, start=0, page_length=30)` | GET | VIEW | Paged `{rows, has_more}`. Cashiers see their own. |
 | `get_collection(name)` | GET | VIEW + access | Invoices, tenders and payments of one collection. |
 | `reverse_collection(name, reason)` | POST | MANAGE | Take back a collection recorded by mistake (open counter session, nothing posted or settled). |
 | `settle_payment(name, payment, reference?, settled_on?)` | POST | MANAGE | Like `transactions.settle_payment`, for a due collection. |
 | `retry_posting(parenttype, parent, payment)` | POST | MANAGE | Look for the Payment Entry on the business site and create it only if it is missing. |
-| `link_payment_entry(parenttype, parent, payment, payment_entry)` | POST | MANAGE | Record an entry made by hand, after checking it on the business site. |
+| `review_payments(site_connection, invoice)` | POST | MANAGE | Read an invoice and its Payment Entries from the site and compare them with the POS payments. Updates the reconciliation record only. |
+| `link_payment_entry(parenttype, parent, payment, payment_entry, reason)` | POST | MANAGE | Record an entry made by hand, after checking it on the business site. Returns `{linked, review}`. |
+| `confirm_independent(site_connection, invoice, voucher_type, voucher, reason)` | POST | MANAGE | State that a Payment Entry or Journal Entry is other money than the POS payments. Checked on the site. |
+| `release_payment_entry(parenttype, parent, payment, reason)` | POST | MANAGE | Undo a link. Refused for a valid entry that the POS created. |
 | `duplicate_references(payments)` | GET | SELL | Transaction IDs already recorded for the same method (warning only). |
 
 ## `api.returns`

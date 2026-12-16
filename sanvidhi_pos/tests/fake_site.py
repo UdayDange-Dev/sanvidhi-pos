@@ -135,6 +135,7 @@ class FakeSite:
 			"Customer": [],
 			"Sales Invoice": [],
 			"Payment Entry": [],
+			"Journal Entry": [],
 			"Mode of Payment": [
 				{"name": "Cash", "type": "Cash", "enabled": 1, "accounts": [{"company": company, "default_account": "Cash - AST"}]},
 				{"name": "Bank", "type": "Bank", "enabled": 1, "accounts": []},
@@ -205,6 +206,33 @@ class FakeSite:
 			"outstanding_amount": total if outstanding is None else outstanding, "remarks": "", "items": [], **extra}
 		self.tables["Sales Invoice"].append(row)
 		return row
+
+	def add_entry(self, invoice: str, amount: float, name: str | None = None, pays: bool = True, **extra) -> str:
+		"""A submitted Payment Entry that someone made in ERPNext by hand. Lowers the outstanding amount, as ERPNext does."""
+		inv = self._find_invoice(invoice)
+		name = name or f"PE-HAND-{len(self.tables['Payment Entry']) + 1}"
+		sign = -1 if inv.get("is_return") else 1
+		self.tables["Payment Entry"].append({"name": name, "docstatus": 1, "company": self.company, "payment_type": "Pay" if sign < 0 else "Receive",
+			"party": inv["customer"], "posting_date": self.today, "mode_of_payment": "Cash", "reference_no": None, "remarks": "",
+			"references": [{"reference_doctype": "Sales Invoice", "reference_name": invoice, "allocated_amount": sign * amount}], **extra})
+		if pays:
+			inv["outstanding_amount"] = round(inv["outstanding_amount"] - sign * amount, 2)
+		return name
+
+	def cancel_entry(self, name: str):
+		row = next(e for e in self.tables["Payment Entry"] if e["name"] == name)
+		row["docstatus"] = 2
+		for ref in row["references"]:
+			inv = self._find_invoice(ref["reference_name"])
+			inv["outstanding_amount"] = round(inv["outstanding_amount"] + ref["allocated_amount"], 2)
+
+	def add_journal(self, invoice: str, amount: float, name: str) -> str:
+		inv = self._find_invoice(invoice)
+		self.tables["Journal Entry"].append({"name": name, "docstatus": 1, "company": self.company, "accounts": [
+			{"reference_type": "Sales Invoice", "reference_name": invoice, "party": inv["customer"], "credit_in_account_currency": amount},
+			{"account": "Cash - AST", "debit_in_account_currency": amount}]})
+		inv["outstanding_amount"] = round(inv["outstanding_amount"] - amount, 2)
+		return name
 
 	# ------------------------------------------------------------------ transport
 
@@ -280,12 +308,15 @@ class FakeSite:
 		doctype = body["doctype"]
 		self._check_read(doctype)
 		rows = self.tables[doctype]
+		if doctype == "Payment Entry" and "Reference" in json.dumps([body.get("fields"), body.get("filters")]):
+			# as the join of ERPNext: one row per reference, a child field is returned under its own name
+			rows = [{**e, "reference_doctype": "Sales Invoice", **ref} for e in rows for ref in e.get("references") or []]
 		for cond in _conditions(body.get("filters")):
 			rows = [r for r in rows if _match(r, *cond)]
 		ors = _conditions(body.get("or_filters"))
 		if ors:
 			rows = [r for r in rows if any(_match(r, *c) for c in ors)]
-		for part in reversed([p.split() for p in (body.get("order_by") or "").split(",") if p.strip()]):
+		for part in reversed([p.split() for p in re.sub(r"`tab[^`]+`\.", "", body.get("order_by") or "").split(",") if p.strip()]):
 			if rows and part[0] in rows[0]:
 				rows = sorted(rows, key=lambda r: str(r.get(part[0])), reverse=part[-1] == "desc")
 		start = int(body.get("limit_start") or 0)
@@ -293,7 +324,7 @@ class FakeSite:
 		fields = body.get("fields") or ["name"]
 		if isinstance(fields, str):
 			fields = json.loads(fields)
-		return [{f: copy.deepcopy(r.get(f)) for f in fields} for r in rows[start:start + length]]
+		return [{f.split(".")[-1]: copy.deepcopy(r.get(f.split(".")[-1])) for f in fields} for r in rows[start:start + length]]
 
 	def _get_doc(self, doctype: str, name: str) -> dict:
 		self._check_read(doctype)

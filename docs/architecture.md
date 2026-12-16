@@ -128,6 +128,7 @@ correct or settle payments.
 | `payment_service` | Payments of a sale and refunds of a return; corrections; settling. |
 | `balance_service` | What is collected, credited, refunded and due per business. Derived, so it cannot drift. |
 | `due_service` | Live balances, collections and reversals. |
+| `reconciliation_service` | Compares payments on a site with those of the POS; blocks an invoice until a manager decides. Never infers identity from amounts. |
 | `posting_service` | One Payment Entry per payment row, once. Off by default per site. |
 
 - Remote invoices are ordinary (non-POS) Sales Invoices. While posting is off they stay **outstanding** on each site.

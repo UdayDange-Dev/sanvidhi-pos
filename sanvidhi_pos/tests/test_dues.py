@@ -259,14 +259,15 @@ class TestCollectDues(DueTestCase):
 		self.open()
 		self.sai.down = True
 		b = self.balances()
-		self.assertEqual((b["blocked"], b["total_due"]), (["SAI Test"], 600))
+		self.assertEqual(([(x["site_name"], x["kind"]) for x in b["blockers"]], b["total_due"]), ([("SAI Test", "unavailable")], 600))
 		with self.assertRaises(InvalidStateError):
 			self.collect(cash(100), b)
 		with self.assertRaises(frappe.PermissionError):  # a cashier may not leave a business out
-			self.balances(exclude=[SAI])
+			self.balances(exclude=[{"site_connection": SAI, "reason": "Site is down"}])
 		frappe.set_user(MANAGER)
-		b = self.balances(exclude=[SAI])
-		doc = self.collect([{"mode_of_payment": UPI, "amount": 100}], b, exclude=[SAI])
+		out = [{"site_connection": SAI, "reason": "Site is down"}]
+		b = self.balances(exclude=out)
+		doc = self.collect([{"mode_of_payment": UPI, "amount": 100}], b, exclude=out)
 		self.assertEqual((doc.excluded_sites, self.shares(doc.name, DUE)), ("SAI Test", {ASFSL: 100}))
 
 	def test_changed_balance_is_refused(self):
@@ -292,24 +293,17 @@ class TestCollectDues(DueTestCase):
 		self.assertFalse(is_guarded(f"dues:{ASFSL}:CUST-ASF-01"))
 		self.assertEqual((self.fig(s.name)["cash_dues"], self.collections()), (500, 1))
 
-	def test_payment_entered_by_hand_is_not_collected_twice(self):
-		"""600 due, 300 received at the POS (not posted). Someone enters money in ERPNext: is it the same 300?"""
-		self.old_dues()
-		self.open()
-		self.collect(cash(500))
-		self.asfsl._find_invoice("OLD-A")["outstanding_amount"] = 300
-		b = next(x for x in self.balances()["businesses"] if x["site_connection"] == ASFSL)
-		self.assertEqual(b["due"], 0)  # the careful figure
-		self.assertIn("300", b["invoices"][0]["note"])
-
 	def test_invoice_still_in_recovery_is_left_alone(self):
 		self.open()
 		name, h = self.prepared()
 		self.asfsl.fail("frappe.client.submit", "timeout_after")  # submitted there, unknown here
 		checkout_service.confirm(name, h, "r", cash(500), 500)
-		b = next(x for x in self.balances()["businesses"] if x["site_connection"] == ASFSL)
-		self.assertEqual(b["due"], 0)
+		balances = self.balances()
+		b = next(x for x in balances["businesses"] if x["site_connection"] == ASFSL)
+		self.assertEqual((b["due"], [x["kind"] for x in balances["blockers"]]), (0, ["recovery"]))
 		self.assertIn(name, b["invoices"][0]["problem"])
+		with self.assertRaises(InvalidStateError):
+			self.collect(cash(1), balances)
 
 	def test_customer_not_linked_everywhere(self):
 		self.old_dues()
@@ -317,7 +311,9 @@ class TestCollectDues(DueTestCase):
 		self.open()
 		b = self.balances()
 		self.assertEqual({x["site_connection"]: x["state"] for x in b["businesses"]}, {ASFSL: "ok", SAI: "not_linked"})
-		self.assertEqual(b["total_due"], 600)
+		self.assertEqual([(x["site_connection"], x["kind"]) for x in b["blockers"]], [(SAI, "not_linked")])
+		with self.assertRaises(InvalidStateError):
+			self.collect(cash(100), b)
 
 	def test_permissions(self):
 		self.old_dues()

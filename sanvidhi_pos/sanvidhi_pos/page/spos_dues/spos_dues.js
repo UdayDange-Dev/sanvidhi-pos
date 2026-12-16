@@ -56,10 +56,28 @@ class SposDues {
 		});
 		this.$detail.on("click", ".spos-reload", () => this.load());
 		this.$detail.on("click", ".spos-collect", () => this.collect());
-		this.$detail.on("change", ".spos-leave-out", () => {
-			this.exclude = this.$detail.find(".spos-leave-out:checked").map((_, el) => el.value).get();
+		const of = (e) => ({ site_connection: $(e.currentTarget).attr("data-site"), invoice: $(e.currentTarget).attr("data-invoice") || null });
+		this.$detail.on("click", ".spos-leave-out", (e) => this.leave_out(of(e)));
+		this.$detail.on("click", ".spos-take-back", (e) => {
+			const x = of(e);
+			this.exclude = this.exclude.filter((y) => y.site_connection !== x.site_connection || y.invoice !== x.invoice);
 			this.load();
 		});
+		this.$detail.on("click", ".spos-review-payments", (e) => {
+			const x = of(e);
+			S.counter.review_payments(x.site_connection, x.invoice, () => this.load());
+		});
+	}
+
+	// A manager collects without a business or an invoice. The reason is saved on the collection.
+	leave_out(x) {
+		const S = this.S;
+		const b = this.balances.businesses.find((y) => y.site_connection === x.site_connection);
+		frappe.prompt([{ fieldtype: "HTML", fieldname: "info", options: `<div class="spos-note">${__("{0} is left out. What the customer pays now is shared without it; what is owed there stays owed.", [`<b>${S.esc(x.invoice || b.site_name)}</b>`])}</div>` },
+			{ fieldtype: "Small Text", fieldname: "reason", label: __("Reason"), reqd: 1 }], (v) => {
+			this.exclude = [...this.exclude.filter((y) => y.site_connection !== x.site_connection || (x.invoice && y.invoice !== x.invoice)), { ...x, reason: v.reason }];
+			this.load();
+		}, __("Leave out"), __("Leave out"));
 	}
 
 	empty() {
@@ -154,12 +172,20 @@ class SposDues {
 		const S = this.S;
 		const b = this.balances;
 		const state = (x) => {
-			if (x.state === "not_linked") return `<div class="spos-muted">${__("The customer is not linked on this business.")} <a href="/desk/spos-customers">${__("Customers")}</a></div>`;
-			if (x.state === "left_out") return `<div class="spos-muted">${__("Left out of this collection.")}</div>`;
-			if (x.state === "unavailable") return `<div class="spos-error-text">${S.esc(x.error)}</div>`;
+			if (x.state === "left_out") return `<div class="spos-muted">${__("Left out of this collection: {0}", [S.esc(x.reason)])}</div>`;
+			if (x.state !== "ok") return `<div class="spos-error-text">${S.esc(x.error)}${x.state === "unavailable" ? "" : ` <a href="/desk/spos-customers">${__("Customers")}</a>`}</div>`;
 			return x.invoices.length ? "" : `<div class="spos-muted">${__("Nothing due.")}</div>`;
 		};
-		const html = b.businesses.map((x) => `<div class="spos-preview-site ${x.state === "unavailable" ? "has-error" : ""}">
+		const tool = (cls, label, site, invoice) => `<button type="button" class="btn btn-default btn-xs ${cls}" data-site="${S.esc(site)}" data-invoice="${S.esc(invoice || "")}">${label}</button>`;
+		const tools = (x, i) => {
+			if (!b.can_exclude || x.state !== "ok") return "";
+			const out = [];
+			if (["reconcile", "left_out"].includes(i.status) && flt(i.unposted)) out.push(tool("spos-review-payments", __("Review payments"), x.site_connection, i.invoice));
+			if (i.status === "left_out") out.push(tool("spos-take-back", __("Take back in"), x.site_connection, i.invoice));
+			else if (i.blocks) out.push(tool("spos-leave-out", __("Leave out"), x.site_connection, i.invoice));
+			return out.length ? `<div class="spos-pay-actions">${out.join("")}</div>` : "";
+		};
+		const html = b.businesses.map((x) => `<div class="spos-preview-site ${["ok", "left_out"].includes(x.state) ? "" : "has-error"}">
 			<div class="spos-preview-head"><div>${S.site_badge(x.site_name, x.site_connection)} <span class="spos-muted">${S.esc(x.remote_customer || "")}</span></div>
 				<b>${x.state === "ok" ? S.money(x.due, b.currency) : "—"}</b></div>
 			${state(x)}
@@ -167,22 +193,22 @@ class SposDues {
 				cols: [{ label: __("Invoice") }, { label: __("Date") }, { label: __("Invoice total"), cls: "text-right" }, { label: __("Due"), cls: "text-right" }],
 				cls: "spos-alloc",
 				rows: x.invoices.map((i) => [
-					`<b>${S.esc(i.invoice)}</b>${i.sale ? `<div class="spos-muted">${S.esc(i.sale)}</div>` : ""}${i.problem ? `<div class="spos-error-text">${S.esc(i.problem)}</div>` : ""}${i.note ? `<div class="spos-muted">${S.esc(i.note)}</div>` : ""}`,
+					`<b>${S.esc(i.invoice)}</b>${i.sale ? `<div class="spos-muted">${S.esc(i.sale)}</div>` : ""}${i.status === "left_out" ? `<div class="spos-muted">${__("Left out: {0}", [S.esc(i.reason)])}</div>` : ""}${i.problem ? `<div class="spos-error-text">${S.esc(i.problem)}</div>` : ""}${tools(x, i)}`,
 					S.esc(frappe.datetime.str_to_user(i.posting_date)),
-					S.money(i.total, b.currency),
-					`<b>${S.money(i.due, b.currency)}</b>${flt(i.unposted) ? `<div class="spos-muted">${__("{0} on the site, {1} received here", [S.money(i.site_outstanding, b.currency), S.money(i.unposted, b.currency)])}</div>` : ""}`,
+					S.money(i.total, i.currency),
+					`<b>${i.status === "ok" && x.state === "ok" ? S.money(i.due, i.currency) : "—"}</b>${flt(i.unposted) || i.status !== "ok" ? `<div class="spos-muted">${flt(i.unposted) ? __("{0} on the site, {1} received here", [S.money(i.site_outstanding, i.currency), S.money(i.unposted, i.currency)]) : __("{0} on the site", [S.money(i.site_outstanding, i.currency)])}</div>` : ""}`,
 				]),
 			}) : ""}
-			${b.can_exclude && ["unavailable", "left_out"].includes(x.state) ? `<label class="spos-pay-confirm"><input type="checkbox" class="spos-leave-out" value="${S.esc(x.site_connection)}" ${x.state === "left_out" ? "checked" : ""}>
-				<span>${__("Collect without this business. Its share is not calculated, and this is recorded.")}</span></label>` : ""}
+			${b.can_exclude && x.state !== "ok" ? `<div class="spos-pay-actions">${x.state === "left_out" ? tool("spos-take-back", __("Take back in"), x.site_connection) : tool("spos-leave-out", __("Leave this business out"), x.site_connection)}</div>` : ""}
 		</div>`).join("");
-		const blocked = b.blocked.length ? `<div class="alert alert-warning">${__("{0} could not be read. The payment cannot be shared correctly without it: try again{1}.", [S.esc(b.blocked.join(", ")),
-			b.can_exclude ? " " + __("or leave it out") : ""])}</div>` : "";
+		const blocked = b.blockers.length ? `<div class="alert alert-warning spos-blockers"><b>${__("Nothing can be collected yet.")}</b> ${__("The payment would be shared wrongly:")}
+			<ul>${b.blockers.map((x) => `<li>${S.esc([x.site_name, x.invoice].filter(Boolean).join(" · "))}: ${S.esc(x.message)}</li>`).join("")}</ul>
+			${b.can_exclude ? __("Solve it, or leave it out with a reason.") : __("Ask a POS Manager.")}</div>` : "";
 		this.$detail.html(`<header><h5>${S.esc(b.customer_name)} <span class="spos-muted">${S.esc(b.customer)}</span></h5>
 				<div class="spos-panel-tools"><button type="button" class="btn btn-default btn-sm spos-reload">${__("Refresh")}</button></div></header>
-			<div class="spos-due-total"><span class="spos-muted">${__("Total due")}</span><b>${S.money(b.total_due, b.currency)}</b></div>
+			<div class="spos-due-total"><span class="spos-muted">${b.blockers.length ? __("Known so far") : b.excluded.length ? __("Total due without what is left out") : __("Total due")}</span><b>${S.money(b.total_due, b.currency)}</b></div>
 			${blocked}${html}
-			<div class="spos-panel-foot"><button type="button" class="btn btn-primary spos-collect" ${b.total_due > 0 && !b.blocked.length ? "" : "disabled"}>${__("Collect payment")}</button></div>`);
+			<div class="spos-panel-foot"><button type="button" class="btn btn-primary spos-collect" ${b.total_due > 0 && !b.blockers.length ? "" : "disabled"}>${__("Collect payment")}</button></div>`);
 	}
 
 	async collect() {
@@ -255,8 +281,8 @@ class SposDues {
 				<div><span>${__("Due before")}</span><span>${S.money(t.total_outstanding, t.currency)}</span></div>
 				<div><span>${__("Collected")}</span><b>${S.money(t.amount, t.currency)}</b></div>
 				<div><span>${__("Remaining due")}</span><span>${S.money(t.remaining_due, t.currency)}</span></div>
-				${t.excluded_sites ? `<div><span>${__("Left out")}</span><span>${S.esc(t.excluded_sites)}</span></div>` : ""}
-				${t.reversed_on ? `<div><span>${__("Reversed")}</span><span>${S.datetime(t.reversed_on)} · ${S.esc(frappe.user.full_name(t.reversed_by))}: ${S.esc(t.reversal_reason)}</span></div>` : ""}</div>
+								${t.reversed_on ? `<div><span>${__("Reversed")}</span><span>${S.datetime(t.reversed_on)} · ${S.esc(frappe.user.full_name(t.reversed_by))}: ${S.esc(t.reversal_reason)}</span></div>` : ""}</div>
+				${S.counter.excluded_html(view.exclusions)}
 				<div><h6>${__("Invoices")}</h6>${S.table({
 					cols: [{ label: __("Business / invoice") }, { label: __("Due before"), cls: "text-right" }, { label: __("Collected"), cls: "text-right" }, { label: __("Remaining due"), cls: "text-right" }],
 					cls: "spos-alloc",

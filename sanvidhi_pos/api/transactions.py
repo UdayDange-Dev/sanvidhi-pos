@@ -145,6 +145,9 @@ RECOVERY = {
 	"payments": ("Sanvidhi POS Payment", {"posting_status": ["in", ["Failed", "Outcome Unknown", "Posting"]]},
 		["name", "parent", "parenttype", "intended_site", "mode_of_payment", "amount", "remote_invoice", "posting_status", "posting_error",
 			"posting_attempts", "last_posting_attempt"]),
+	"reconciliations": ("Sanvidhi Payment Reconciliation", {"status": "Reconciliation Required"},
+		["name", "site_connection", "remote_invoice", "customer", "customer_name", "source", "currency", "site_outstanding", "unposted", "unexplained", "problem",
+			"detected_on"]),
 	"transactions": (TXN, {"status": ["in", ["Partially Completed", "Failed", "Processing"]]},
 		["name", "status", "customer_name", "posting_datetime", "invoice_references", "last_error", "is_return"]),
 }
@@ -162,7 +165,7 @@ def recovery_queue(section: str | None = None, start=0, page_length=50) -> dict:
 	"""Batches needing attention and transactions not fully completed, a page at a time.
 
 	Without `section`: the first page of both lists (keys batches / transactions, as before) plus
-	batches_more / transactions_more and their totals. With section="batches", "payments" or "transactions": the
+	batches_more / transactions_more and their totals. With section = one of the lists ("payments", "reconciliations", ...): the
 	next page of that list only, as {rows, has_more, total}."""
 	require_roles(MANAGE_ROLES | {AUDITOR})
 	start, page_length = page_args(start, page_length)

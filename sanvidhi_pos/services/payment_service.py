@@ -345,6 +345,8 @@ def record_payments(txn, payments, due_amount=None) -> list[dict]:
 	else:
 		_check_correction(txn, before)
 		rows = build_rows(txn, payments, final=True, due_amount=due_amount)  # before reversing: it needs their drawer
+		if not txn.is_return:
+			_refuse_unclear(txn, before, rows)
 		mark_reversed(before)
 		for r in rows:
 			txn.append("payments", r)
@@ -385,6 +387,16 @@ def _check_correction(txn, before) -> None:
 		raise InvalidStateError(_("Dues of {0} were collected later. Reverse that collection first.").format(txn.name))
 	if frappe.db.exists(TXN, {"return_against": txn.name, "is_return": 1, "status": ["in", ["Pending", "Processing", *INVOICED_STATUSES]]}):
 		raise InvalidStateError(_("{0} has a return, so its payments can no longer be corrected.").format(txn.name))
+
+
+def _refuse_unclear(txn, before, rows) -> None:
+	"""No more money for an invoice whose payments must be reconciled first. Lowering a wrong amount stays possible."""
+	for b in balance_service.sale_balances(txn):
+		if b["allocation_status"] != "Reconciliation Required":
+			continue
+		was, now = (sum(flt(r.get("amount")) for r in some if r.get("intended_site") == b["site_connection"] and r.get("status") == RECORDED) for some in (before, rows))
+		if now > was:
+			raise InvalidStateError(_("The payments of invoice {0} must be reconciled first (Invoice Recovery).").format(b["invoice"]))
 
 
 def _stamp_invoices(txn) -> None:

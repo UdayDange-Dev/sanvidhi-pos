@@ -11,8 +11,10 @@ collect   Reads the balances again. If they differ from what the cashier saw, no
           and saved as one Sanvidhi Due Collection with one payment row per tender and invoice.
 reverse   A manager takes back a collection recorded by mistake, while its counter is open and nothing was posted.
 
-A business whose balance cannot be read stops the collection: proportions without it would be wrong. A manager
-may leave it out; that is saved on the collection.
+Every business of the POS profile takes part. A business stops the collection when its customer is not linked or not
+valid, or its balance cannot be read; an invoice stops it when its payments must be reconciled, its sale is still being
+recovered, or it is in another currency. Proportions without it would be wrong. Only a manager can leave a business or
+an invoice out, with a reason that is saved on the collection.
 """
 
 import hashlib
@@ -27,7 +29,7 @@ from frappe.utils import flt, now_datetime
 from sanvidhi_pos.integrations.erpnext_site_client import SiteClient
 from sanvidhi_pos.integrations.site_registry import get_connection, site_names_map
 from sanvidhi_pos.services import allocation_service as alloc
-from sanvidhi_pos.services import balance_service, counter_service, payment_service, posting_service
+from sanvidhi_pos.services import balance_service, counter_service, payment_service, posting_service, reconciliation_service
 from sanvidhi_pos.services.customer_service import MAPPING
 from sanvidhi_pos.utils.audit import log_operation
 from sanvidhi_pos.utils.db import commit
@@ -57,85 +59,101 @@ def _sites(pos_profile: str | None) -> list[str]:
 # ------------------------------------------------------------------------------------ balances
 
 
-def _read_site(site: str, customer: str) -> tuple[list[dict], dict[str, list[dict]]]:
-	conn = get_connection(site, purpose="dues")
+class CustomerNotUsable(SanvidhiPOSError):
+	"""The linked customer does not exist on the site any more, or is disabled there."""
+
+
+def _read_site(conn, customer: str) -> tuple[list[dict], dict[str, list[dict]]]:
 	client = SiteClient(conn)
-	base = [["company", "=", conn.company], ["customer", "=", customer], ["docstatus", "=", 1]]
-	invoices = client.get_all_pages("Sales Invoice", fields=INVOICE_FIELDS, filters=[*base, ["is_return", "=", 0], ["outstanding_amount", ">", 0]],
-		order_by="posting_date asc, name asc", max_rows=MAX_INVOICES, operation="Dues Lookup")
-	credits: dict[str, list[dict]] = {}
-	if invoices:
-		for c in client.get_all_pages("Sales Invoice", fields=["name", "return_against", "grand_total", "rounded_total", "outstanding_amount"],
-			filters=[*base, ["is_return", "=", 1], ["return_against", "in", [i["name"] for i in invoices]]], max_rows=MAX_INVOICES, operation="Dues Lookup"):
-			credits.setdefault(c["return_against"], []).append(c)
-	return invoices, credits
+	found = client.get_list("Customer", fields=["name", "disabled"], filters={"name": customer}, limit=1, operation="Dues Lookup")
+	if not found or int(found[0].get("disabled") or 0):
+		raise CustomerNotUsable(_("The linked customer {0} does not exist on {1} any more or is disabled. Correct the link on the Customers page.").format(customer, conn.site_name))
+	invoices = client.get_all_pages("Sales Invoice", fields=INVOICE_FIELDS, filters=[["company", "=", conn.company], ["customer", "=", customer], ["docstatus", "=", 1],
+		["is_return", "=", 0], ["outstanding_amount", ">", 0]], order_by="posting_date asc, name asc", max_rows=MAX_INVOICES, operation="Dues Lookup")
+	if len(invoices) >= MAX_INVOICES:
+		raise SanvidhiPOSError(_("More than {0} unpaid invoices. Collect for this business in ERPNext.").format(MAX_INVOICES))
+	return invoices, reconciliation_service.read_credits(client, conn, [i["name"] for i in invoices])
 
 
-def _due_of(inv: dict, credits: list[dict], entry, batch, currency: str) -> dict:
-	"""What can be collected for one invoice, and why if that is less than the site shows."""
-	total = flt(inv.get("rounded_total") or inv.get("grand_total"), 3)
-	outstanding = flt(inv["outstanding_amount"], 3)
-	open_credit = sum(abs(flt(c["outstanding_amount"])) for c in credits)
-	unposted = flt(entry.at_sale + entry.later - entry.posted, 3)
-	due = max(flt(outstanding - open_credit - unposted + entry.refunded - entry.refund_posted, 3), 0)
-	note = problem = None
-	if inv["currency"] != currency or (inv.get("party_account_currency") or inv["currency"]) != inv["currency"]:
-		problem = _("Kept in another currency ({0}). Collect it separately in ERPNext.").format(inv["currency"])
-	elif batch and batch.status != "Submitted":
-		problem = _("The sale {0} of this invoice is still being recovered. Finish it in Invoice Recovery first.").format(batch.transaction)
-	else:
-		# Paid on the site by an entry the POS does not know, while money recorded here is not posted: it may be
-		# the same money. The lower figure is used, so nothing is collected twice.
-		used_credit = sum(abs(flt(c.get("rounded_total") or c.get("grand_total"))) - abs(flt(c["outstanding_amount"])) for c in credits)
-		foreign = flt(total - outstanding - entry.posted - max(used_credit - entry.refund_posted, 0), 2)
-		if unposted > 0 and foreign > 0.005:
-			note = _("{0} was entered in ERPNext and {1} at the POS is not linked to it. If it is the same money, a manager links the Payment Entry.").format(foreign, unposted)
-	return {"invoice": inv["name"], "posting_date": str(inv["posting_date"]), "total": total, "site_outstanding": outstanding, "open_credit": flt(open_credit, 3),
-		"unposted": unposted, "due": 0 if problem else due, "problem": problem, "note": note, "sale": batch.transaction if batch else None}
+def _review_site(site: str, customer: str) -> tuple:
+	"""The invoices of one business, compared with the POS's own records."""
+	conn = get_connection(site, purpose="dues")
+	for _attempt in range(3):
+		started = now_datetime()
+		invoices, credits = _read_site(conn, customer)
+		commit()  # reading took a while: look at the POS records as they are now
+		ledger = balance_service.ledger(site, [i["name"] for i in invoices])
+		if any(p.posted_on and p.posted_on >= started for e in ledger.values() for p in e.rows):
+			continue  # posted while the site was read: its figures may be from before or after
+		reviews = reconciliation_service.review(SiteClient(conn), conn, invoices, credits, ledger)
+		if not any(r.required and any(p.posting_status == "Posting" for p in r.rows) for r in reviews.values()):
+			return conn, invoices, reviews
+	raise SanvidhiPOSError(_("Payments are being posted to {0} right now. Try again in a moment.").format(conn.site_name))
+
+
+def _exclusions(raw, sites: list[str]) -> dict[tuple, str]:
+	"""{(business, invoice or None): reason}. Only a manager, only with a reason."""
+	out = {}
+	if raw and not is_manager():
+		frappe.throw(_("Only a POS Manager can leave a business or an invoice out of a collection."), frappe.PermissionError)
+	for x in raw or []:
+		if not isinstance(x, dict):
+			raise SanvidhiPOSError(_("Enter the reason for leaving a business out."))
+		site, invoice, reason = x.get("site_connection"), clean_text(x.get("invoice"), 140) or None, clean_text(x.get("reason"), 500)
+		if site not in sites:
+			raise SanvidhiPOSError(_("This business does not take part in the collection."))
+		if not reason:
+			raise SanvidhiPOSError(_("Enter the reason for leaving a business out."))
+		out[site, invoice] = reason
+	return out
 
 
 def balances(customer: str, pos_profile: str | None = None, exclude=None) -> dict:
 	"""Live dues of a local customer, per business and invoice."""
+	return _balances(customer, pos_profile, exclude)[0]
+
+
+def _balances(customer: str, pos_profile: str | None, exclude) -> tuple[dict, dict]:
+	"""(what the screen shows, {(site, invoice): review}). Every business of the profile must be readable and every
+	unpaid invoice collectable, or a manager leaves it out: anything else would share the money wrongly."""
 	if not customer or not frappe.db.exists("Customer", customer):
 		raise SanvidhiPOSError(_("Select a customer."))
 	sites = _sites(pos_profile)
-	exclude = {s for s in (exclude or []) if s in sites}
-	if exclude and not is_manager():
-		frappe.throw(_("Only a POS Manager can leave a business out of a collection."), frappe.PermissionError)
+	left_out = _exclusions(exclude, sites)
 	mapped = dict(frappe.get_all(MAPPING, filters={"customer": customer, "enabled": 1, "site_connection": ["in", sites or [""]]},
 		fields=["site_connection", "remote_customer"], as_list=True))
 	names = site_names_map(sites)
-	raw = {}
-	for site in sites:
-		if site in mapped and site not in exclude:
-			try:
-				raw[site] = _read_site(site, mapped[site])
-			except (RemoteSiteError, SanvidhiPOSError) as e:
-				raw[site] = str(e)
-
-	commit()  # reading the sites took a while: look at the POS records as they are now
-	found = {i["currency"] for r in raw.values() if not isinstance(r, str) for i in r[0]}
-	default = frappe.defaults.get_global_default("currency")
-	currency = default if default in found or not found else sorted(found)[0]
-	businesses = []
+	businesses, reviews = [], {}
 	for site in sites:
 		b = {"site_connection": site, "site_name": names.get(site, site), "remote_customer": mapped.get(site), "state": "ok", "error": None, "invoices": []}
-		if site not in mapped:
-			b["state"] = "not_linked"
-		elif site in exclude:
-			b["state"] = "left_out"
-		elif isinstance(raw[site], str):
-			b.update(state="unavailable", error=raw[site])
-		else:
-			invoices, credits = raw[site]
-			ledger = balance_service.ledger(site, [i["name"] for i in invoices])
-			batches = _batches(site, invoices)
-			b["invoices"] = [_due_of(i, credits.get(i["name"], []), ledger[i["name"]], batches.get(i["name"]), currency) for i in invoices]
-			b["invoices"] = [i for i in b["invoices"] if i["due"] or i["problem"] or i["note"]]
-			if len(invoices) >= MAX_INVOICES:
-				b.update(state="unavailable", error=_("More than {0} unpaid invoices. Collect for this business in ERPNext.").format(MAX_INVOICES))
-		b["due"] = flt(sum(i["due"] for i in b["invoices"]), 3)
 		businesses.append(b)
+		if not mapped.get(site):
+			b.update(state="not_linked", error=_("The customer is not linked on this business, so nobody knows what is owed there."))
+		else:
+			try:  # also for a business that is left out: what it is owed is recorded, if it can be read
+				conn, invoices, found = _review_site(site, mapped[site])
+			except CustomerNotUsable as e:
+				b.update(state="invalid_customer", error=str(e))
+			except (RemoteSiteError, SanvidhiPOSError) as e:
+				b.update(state="unavailable", error=str(e))
+			else:
+				reconciliation_service.record_cases(conn, found, customer, mapped[site], {i["name"]: i.get("currency") for i in invoices})
+				batches = _batches(site, invoices)
+				b["invoices"] = [_row(i, found[i["name"]], batches.get(i["name"])) for i in invoices]
+				reviews.update({(site, name): r for name, r in found.items()})
+		if (site, None) in left_out:
+			b.update(reason=left_out[site, None], was=b["state"], state="left_out")
+
+	currency = _currency(businesses, left_out)
+	for b in businesses:
+		for i in b["invoices"]:
+			if i["status"] == "ok" and i["open"] and i["currency"] != currency:
+				i.update(status="currency", blocks=True, problem=_("Kept in {0}, but this collection is in {1}. Currencies are never mixed or converted. Collect it separately.").format(i["currency"] or "?", currency))
+			if (b["site_connection"], i["invoice"]) in left_out:
+				i.update(reason=left_out[b["site_connection"], i["invoice"]], was=i["status"], status="left_out")
+			i["due"] = i["open"] if i["status"] == "ok" and b["state"] == "ok" else 0
+		b["invoices"] = [i for i in b["invoices"] if i["open"] or i["problem"] or i["status"] == "left_out"]
+		b["due"] = flt(sum(i["due"] for i in b["invoices"]), 3)
 	out = {
 		"customer": customer,
 		"customer_name": frappe.db.get_value("Customer", customer, "customer_name"),
@@ -143,10 +161,63 @@ def balances(customer: str, pos_profile: str | None = None, exclude=None) -> dic
 		"digits": alloc.digits_of(currency),
 		"businesses": businesses,
 		"total_due": flt(sum(b["due"] for b in businesses), 3),
-		"blocked": [b["site_name"] for b in businesses if b["state"] == "unavailable"],
+		"blockers": _blockers(businesses),
+		"excluded": _excluded(businesses),
 		"can_exclude": is_manager(),
 	}
 	out["balance_hash"] = _fingerprint(out)
+	return out, reviews
+
+
+def _row(inv: dict, r, batch) -> dict:
+	"""One unpaid invoice as shown. `open` is what could be collected; `status` says whether it may be."""
+	row = {"invoice": inv["name"], "posting_date": str(inv["posting_date"]), "currency": inv.get("currency"), "total": r.total, "site_outstanding": r.outstanding,
+		"open_credit": r.open_credit, "unposted": r.unposted, "unexplained": r.unexplained, "open": r.due, "status": "ok", "problem": None, "blocks": False,
+		"sale": batch.transaction if batch else None}
+	if not inv.get("currency") or (inv.get("party_account_currency") or inv["currency"]) != inv["currency"]:
+		row.update(status="currency", blocks=r.blocks or bool(r.due), problem=_("The receivable account is kept in {0}, the invoice in {1}. Collect it in ERPNext.").format(
+			inv.get("party_account_currency") or "?", inv.get("currency") or "?"))
+	elif batch and batch.status != "Submitted":
+		row.update(status="recovery", blocks=True, problem=_("The sale {0} of this invoice is still being recovered. Finish it in Invoice Recovery first.").format(batch.transaction))
+	elif r.required:
+		row.update(status="reconcile", blocks=r.blocks, problem=r.problem)
+	return row
+
+
+def _currency(businesses: list[dict], left_out: dict) -> str | None:
+	"""The currency of the collection: the company's own if anything is owed in it, else the one that is."""
+	default = frappe.defaults.get_global_default("currency")
+	found = {i["currency"] for b in businesses if b["state"] == "ok" for i in b["invoices"]
+		if i["open"] and i["status"] == "ok" and (b["site_connection"], i["invoice"]) not in left_out}
+	return default if default in found or not found else sorted(found)[0]
+
+
+def _blockers(businesses: list[dict]) -> list[dict]:
+	out = []
+	for b in businesses:
+		base = {"site_connection": b["site_connection"], "site_name": b["site_name"]}
+		if b["state"] not in ("ok", "left_out"):
+			out.append({**base, "invoice": None, "kind": b["state"], "message": b["error"]})
+		elif b["state"] == "ok":
+			out += [{**base, "invoice": i["invoice"], "kind": i["status"], "message": i["problem"]} for i in b["invoices"]
+				if i["status"] != "left_out" and i["blocks"]]
+	return out
+
+
+def _excluded(businesses: list[dict]) -> list[dict]:
+	"""What a manager left out, with what is known to be open there."""
+	out = []
+	for b in businesses:
+		base = {"site_connection": b["site_connection"], "site_name": b["site_name"], "remote_customer": b["remote_customer"]}
+		if b["state"] == "left_out":
+			currencies = sorted({i["currency"] or "?" for i in b["invoices"]})
+			unclear = [i["invoice"] for i in b["invoices"] if i["status"] != "ok" and not i["open"]]
+			known = b["was"] == "ok" and len(currencies) <= 1 and not unclear
+			out.append({**base, "invoice": None, "reason": b["reason"], "problem": b["error"] or ", ".join(f"{i['invoice']}: {i['site_outstanding']} {i['currency']}" for i in b["invoices"])[:500] or None,
+				"known": known, "outstanding": flt(sum(i["open"] for i in b["invoices"]), 3) if known else 0, "currency": currencies[0] if len(currencies) == 1 else None})
+		else:
+			out += [{**base, "invoice": i["invoice"], "reason": i["reason"], "problem": i["problem"], "known": i["was"] in ("ok", "currency") and bool(i["open"]),
+				"outstanding": i["open"] or i["site_outstanding"], "currency": i["currency"]} for i in b["invoices"] if i["status"] == "left_out"]
 	return out
 
 
@@ -163,7 +234,7 @@ def _batches(site: str, invoices: list[dict]) -> dict[str, dict]:
 
 def _fingerprint(b: dict) -> str:
 	payload = [b["customer"], b["currency"], sorted((x["site_connection"], x["state"], x["remote_customer"] or "",
-		[[i["invoice"], f"{i['due']:.3f}"] for i in x["invoices"]]) for x in b["businesses"])]
+		[[i["invoice"], i["status"], f"{i['due']:.3f}"] for i in x["invoices"]] if x["state"] != "left_out" else []) for x in b["businesses"])]
 	return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
 
 
@@ -194,7 +265,7 @@ def _share(b: dict, amount) -> dict:
 			"invoices": [{"invoice": i["invoice"], "posting_date": i["posting_date"], "due": i["due"], "allocated": float(paid.get(i["invoice"], 0)),
 				"remaining": flt(i["due"] - float(paid.get(i["invoice"], 0)), b["digits"])} for i in x["invoices"] if i["due"]]})
 	return {"method": result["method"], "total_due": float(result["total_outstanding"]), "collected": float(result["collected"]),
-		"excess": float(result["unallocated"]), "remaining_due": float(result["remaining_due"]), "businesses": businesses}
+		"excess": float(result["unallocated"]), "remaining_due": float(result["remaining_due"]), "businesses": businesses, "excluded": b["excluded"]}
 
 
 def preview(balance_hash: str, payments) -> dict:
@@ -202,6 +273,8 @@ def preview(balance_hash: str, payments) -> dict:
 	b = frappe.cache.get_value(_cache_key(clean_text(balance_hash, 64)))
 	if not b:
 		raise InvalidStateError(_("These balances are no longer current. Load them again."))
+	if b["blockers"]:
+		raise InvalidStateError(_("The payment cannot be shared before every listed problem is solved."))
 	return _share(b, sum((alloc.to_decimal(p.get("amount")) for p in payment_service.parse(payments) if p.get("status") != "Failed"), alloc.Decimal(0)))
 
 
@@ -240,12 +313,13 @@ def collect(customer: str, payments, balance_hash: str, request_id: str, pos_pro
 		done = _by_request(request_id, customer)
 		if done:
 			return done
-		b = balances(customer, pos_profile, exclude)
-		if b["blocked"]:
-			raise InvalidStateError(_("The balance of {0} could not be read, so the payment cannot be shared correctly. Nothing was recorded.").format(", ".join(b["blocked"])))
+		b, reviews = _balances(customer, pos_profile, exclude)
+		if b["blockers"]:
+			raise InvalidStateError(_("Nothing was recorded. The payment cannot be shared correctly: {0}").format(
+				"; ".join(f"{x['site_name']}{' ' + x['invoice'] if x['invoice'] else ''}: {x['message']}" for x in b["blockers"][:5])))
 		if b["balance_hash"] != balance_hash:
 			raise InvalidStateError(_("The balances changed since they were shown. Nothing was recorded. Load them again and check the new allocation."))
-		doc = _save(b, payments, request_id, pos_profile, terminal)
+		doc = _save(b, reviews, payments, request_id, pos_profile, terminal)
 		commit()
 	posting_service.enqueue(DUE, doc.name)
 	return doc
@@ -260,12 +334,13 @@ def _by_request(request_id: str, customer: str):
 	return frappe.get_doc(DUE, name.name)
 
 
-def _save(b: dict, payments, request_id: str, pos_profile: str | None, terminal: str | None):
+def _save(b: dict, reviews: dict, payments, request_id: str, pos_profile: str | None, terminal: str | None):
 	tenders = payment_service.build_tenders(payments)
 	if any(t["status"] != payment_service.RECORDED for t in tenders):
 		raise SanvidhiPOSError(_("Only money that was received can be collected. Remove pending and failed payments."))
 	if not tenders:
 		raise SanvidhiPOSError(_("Enter what the customer paid."))
+	commit()  # nothing is written yet; everything below must see the POS records as they are now
 	shared = _share(b, sum(t["amount"] for t in tenders))
 	if shared["excess"]:
 		raise SanvidhiPOSError(_("The payment is {0} more than the customer owes ({1}). Advances are not accepted here.").format(shared["excess"], shared["total_due"]))
@@ -278,6 +353,7 @@ def _save(b: dict, payments, request_id: str, pos_profile: str | None, terminal:
 	for site in paid:  # a correction of the same sale waits, and then sees this collection
 		for sale in balance_service.sales_of(site, invoices):
 			frappe.db.get_value(TXN, sale, "name", for_update=True)
+	_check_unchanged(reviews, shared)
 
 	posting = posting_service.posting_sites(paid)
 	parts = alloc.split_tenders([t["amount"] for t in tenders], paid, b["digits"])
@@ -306,7 +382,10 @@ def _save(b: dict, payments, request_id: str, pos_profile: str | None, terminal:
 		"cashier": frappe.session.user, "pos_profile": pos_profile, "terminal": terminal, "counter_session": session, "currency": b["currency"],
 		"total_outstanding": shared["total_due"], "amount": shared["collected"], "remaining_due": shared["remaining_due"],
 		"allocation_method": shared["method"], "request_id": request_id,
-		"excluded_sites": ", ".join(x["site_name"] for x in b["businesses"] if x["state"] == "left_out") or None,
+		"excluded_sites": ", ".join(x["site_name"] + (f" {x['invoice']}" if x["invoice"] else "") for x in b["excluded"])[:140] or None,
+		"exclusions": [{"site_connection": x["site_connection"], "remote_invoice": x["invoice"], "customer": b["customer"], "remote_customer": x["remote_customer"],
+			"problem": x["problem"], "outstanding": x["outstanding"], "outstanding_known": x["known"], "currency": x["currency"], "reason": x["reason"],
+			"excluded_by": frappe.session.user, "excluded_on": now_datetime()} for x in b["excluded"]],
 		"invoices": [{"site_connection": x["site_connection"], "company": companies.get(x["site_connection"]), "remote_invoice": i["invoice"],
 			"remote_customer": source[x["site_connection"], i["invoice"]][0]["remote_customer"], "posting_date": i["posting_date"],
 			"invoice_total": source[x["site_connection"], i["invoice"]][1]["total"], "outstanding": i["due"], "allocated": i["allocated"],
@@ -315,11 +394,25 @@ def _save(b: dict, payments, request_id: str, pos_profile: str | None, terminal:
 	})
 	doc.flags.from_due_service = True
 	doc.insert(ignore_permissions=True)
+	for site, invoice in sorted({(r["intended_site"], r["remote_invoice"]) for r in rows}):
+		if reviews[site, invoice].unexplained:
+			reconciliation_service.known_before(site, invoice, reviews[site, invoice], doc.name, {"customer": b["customer"], "customer_name": b["customer_name"],
+				"remote_customer": source[site, invoice][0]["remote_customer"], "currency": b["currency"]})
 	_refresh_sales(doc)
 	log_operation("Dues Collected", "Info", transaction=doc.name, message=f"{b['customer']} {shared['collected']} {b['currency']} of {shared['total_due']}: "
 		+ ", ".join(f"{r['remote_invoice']} [{r['intended_site']}] {r['mode_of_payment']} {r['amount']}" for r in rows)
-		+ (f" | left out: {doc.excluded_sites}" if doc.excluded_sites else ""))
+		+ "".join(f" | left out: {x['site_name']} {x['invoice'] or ''} ({x['reason']})" for x in b["excluded"]))
 	return doc
+
+
+def _check_unchanged(reviews: dict, shared: dict) -> None:
+	"""The sales are locked now. A correction or refund saved after the balances were read changes what is due."""
+	for x in shared["businesses"]:
+		names = [i["invoice"] for i in x["invoices"] if i["allocated"]]
+		for name, e in balance_service.ledger(x["site_connection"], names).items():
+			r = reviews[x["site_connection"], name]
+			if {(p.payment, flt(p.amount, 3)) for p in e.rows} != {(p.payment, flt(p.amount, 3)) for p in r.rows}:
+				raise InvalidStateError(_("A payment of {0} was just changed. Nothing was recorded. Load the balances again.").format(name))
 
 
 def _refresh_sales(doc) -> None:
@@ -365,13 +458,15 @@ def require_access(doc) -> None:
 
 
 def view(doc) -> dict:
-	names = site_names_map({i.site_connection for i in doc.invoices})
+	names = site_names_map({i.site_connection for i in [*doc.invoices, *doc.exclusions]})
 	return {
 		"doc": {k: doc.get(k) for k in ("name", "status", "customer", "customer_name", "posting_datetime", "cashier", "terminal", "counter_session",
 			"currency", "total_outstanding", "amount", "remaining_due", "allocation_method", "excluded_sites", "reversed_by", "reversed_on", "reversal_reason")},
 		"cashier_name": frappe.utils.get_fullname(doc.cashier),
 		"invoices": [{**{k: i.get(k) for k in ("site_connection", "remote_invoice", "posting_date", "invoice_total", "outstanding", "allocated", "remaining")},
 			"site_name": names.get(i.site_connection, i.site_connection)} for i in doc.invoices],
+		"exclusions": [{**{k: x.get(k) for k in ("site_connection", "remote_invoice", "problem", "outstanding", "outstanding_known", "currency", "reason", "excluded_on")},
+			"site_name": names.get(x.site_connection, x.site_connection), "excluded_by": frappe.utils.get_fullname(x.excluded_by)} for x in doc.exclusions],
 		"tenders": payment_service.tenders_of(doc.payments),
 		"payments": payment_service.payment_rows(doc),
 		"can_manage": is_manager(),

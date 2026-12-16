@@ -414,6 +414,10 @@ div.spos-count { container-type: inline-size; }
 .spos-table tr.is-reversed td { opacity: 0.6; }
 .spos-table tr.is-reversed td:nth-child(3) { text-decoration: line-through; }
 .spos-due-total { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; margin: 4px 0 12px; }
+.spos-blockers ul { margin: 6px 0; padding-left: 18px; }
+.spos-blockers li, .spos-excluded { overflow-wrap: anywhere; }
+.spos-excluded { margin: 0 0 12px; }
+.spos-excluded > div { margin-top: 6px; }
 .spos-due-total b { font-size: 24px; font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) {
 	.spos-pay-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; padding-bottom: 10px; border-bottom: 1px solid var(--border-color); }

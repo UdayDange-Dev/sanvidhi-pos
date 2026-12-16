@@ -6,8 +6,9 @@
 import frappe
 from frappe import _
 
-from sanvidhi_pos.api import page_args, paged, parse_list
-from sanvidhi_pos.services import due_service, payment_service, posting_service
+from sanvidhi_pos.api import page_args, paged, parse_list, remote_errors
+from sanvidhi_pos.services import due_service, payment_service, posting_service, reconciliation_service
+from sanvidhi_pos.utils.exceptions import RemoteSiteError, SanvidhiPOSError
 from sanvidhi_pos.utils.permissions import AUDITOR, MANAGE_ROLES, SELL_ROLES, VIEW_ROLES, has_any_role, require_roles
 from sanvidhi_pos.utils.validators import clean_text
 
@@ -16,7 +17,8 @@ DUE = "Sanvidhi Due Collection"
 
 @frappe.whitelist(methods=["GET"])
 def get_balances(customer: str, pos_profile: str | None = None, exclude=None) -> dict:
-	"""Unpaid invoices of a customer, read live from every business site of the profile."""
+	"""Unpaid invoices of a customer, read live from every business site of the profile.
+	exclude (managers): [{site_connection, invoice?, reason}]"""
 	require_roles(SELL_ROLES)
 	return due_service.read_for_screen(customer, pos_profile, parse_list(exclude))
 
@@ -79,14 +81,46 @@ def retry_posting(parenttype: str, parent: str, payment: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def link_payment_entry(parenttype: str, parent: str, payment: str, payment_entry: str) -> dict:
-	"""Link a payment to a Payment Entry that was made by hand in ERPNext. Checked on the business site."""
-	from sanvidhi_pos.api import remote_errors
-
+def review_payments(site_connection: str, invoice: str) -> dict:
+	"""Read an invoice and its Payment Entries from the business site and compare them with the POS payments."""
 	require_roles(MANAGE_ROLES)
 	with remote_errors():
-		posting_service.link_entry(parenttype, parent, payment, payment_entry)
-	return {"linked": payment_entry}
+		return reconciliation_service.open_review(site_connection, invoice)
+
+
+def _refreshed(site_connection: str, invoice: str) -> dict | None:
+	"""The invoice read again after a decision. The decision is already saved, so a site that fails now is no error."""
+	try:
+		return reconciliation_service.open_review(site_connection, invoice)
+	except (RemoteSiteError, SanvidhiPOSError):
+		return None
+
+
+@frappe.whitelist(methods=["POST"])
+def link_payment_entry(parenttype: str, parent: str, payment: str, payment_entry: str, reason: str | None = None) -> dict:
+	"""Link a payment to a Payment Entry that was made by hand in ERPNext. Checked on the business site."""
+	require_roles(MANAGE_ROLES)
+	with remote_errors():
+		invoice = posting_service.link_entry(parenttype, parent, payment, payment_entry, reason)
+	return {"linked": payment_entry, "review": _refreshed(frappe.db.get_value("Sanvidhi POS Payment", payment, "intended_site"), invoice)}
+
+
+@frappe.whitelist(methods=["POST"])
+def release_payment_entry(parenttype: str, parent: str, payment: str, reason: str | None = None) -> dict:
+	"""Undo a link whose Payment Entry was cancelled on the business site, or that was a mistake."""
+	require_roles(MANAGE_ROLES)
+	with remote_errors():
+		invoice = posting_service.release_entry(parenttype, parent, payment, reason)
+	return {"review": _refreshed(frappe.db.get_value("Sanvidhi POS Payment", payment, "intended_site"), invoice)}
+
+
+@frappe.whitelist(methods=["POST"])
+def confirm_independent(site_connection: str, invoice: str, voucher_type: str, voucher: str, reason: str | None = None) -> dict:
+	"""State that an entry on the business site is other money than the POS payments. Checked on the site."""
+	require_roles(MANAGE_ROLES)
+	with remote_errors():
+		reconciliation_service.confirm_independent(site_connection, invoice, voucher_type, voucher, reason)
+	return {"review": _refreshed(site_connection, invoice)}
 
 
 @frappe.whitelist(methods=["GET"])

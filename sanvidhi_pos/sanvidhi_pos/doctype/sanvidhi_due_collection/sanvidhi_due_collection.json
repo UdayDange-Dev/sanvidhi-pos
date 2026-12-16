@@ -25,6 +25,7 @@
   "cb_amounts",
   "allocation_method",
   "excluded_sites",
+  "exclusions",
   "sb_invoices",
   "invoices",
   "sb_payments",
@@ -163,6 +164,13 @@
    "read_only": 1
   },
   {
+   "fieldname": "exclusions",
+   "fieldtype": "Table",
+   "label": "Left Out",
+   "read_only": 1,
+   "options": "Sanvidhi Due Collection Exclusion"
+  },
+  {
    "fieldname": "sb_invoices",
    "fieldtype": "Section Break",
    "label": "Invoices"
@@ -219,7 +227,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-16 00:00:00.000000",
+ "modified": "2026-12-16 02:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi Due Collection",
