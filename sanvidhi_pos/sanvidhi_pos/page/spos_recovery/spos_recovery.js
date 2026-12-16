@@ -29,6 +29,7 @@ class SposRecovery {
 		this.$body = $(`<div class="spos-stack">
 			<div class="spos-note">${__("Retrying never creates a second invoice or Payment Entry: the business is first asked whether it already exists (by its idempotency key) and only the missing part is completed.")}</div>
 			<div class="spos-txns"></div>
+			<div class="spos-reconciliations"></div>
 			<div class="spos-payments"></div>
 			<div class="spos-batches"></div>
 		</div>`).appendTo(page.main);
@@ -37,6 +38,8 @@ class SposRecovery {
 		this.$body.on("click", ".spos-txns .spos-load-more", (e) => this.more("transactions", $(e.currentTarget)));
 		this.$body.on("click", ".spos-batches .spos-load-more", (e) => this.more("batches", $(e.currentTarget)));
 		this.$body.on("click", ".spos-payments .spos-load-more", (e) => this.more("payments", $(e.currentTarget)));
+		this.$body.on("click", ".spos-reconciliations .spos-load-more", (e) => this.more("reconciliations", $(e.currentTarget)));
+		this.$body.on("click", ".spos-reconciliations .spos-review-payments", (e) => this.S.counter.review_payments($(e.currentTarget).attr("data-site"), $(e.currentTarget).attr("data-invoice"), () => this.load()));
 		this.$body.on("click", "tr[data-due] td:not(.spos-actions-cell)", (e) => frappe.set_route("spos-dues", "collection", $(e.currentTarget).closest("tr").attr("data-due")));
 		this.S.counter.bind_posting(this.$body.find(".spos-payments"), (payment) => {
 			const p = this.lists.payments.rows.find((x) => x.name === payment);
@@ -57,9 +60,11 @@ class SposRecovery {
 		this.lists = {
 			transactions: { rows: r.transactions, more: r.transactions_more, total: r.transactions_total },
 			payments: { rows: r.payments || [], more: r.payments_more, total: r.payments_total || 0 },
+			reconciliations: { rows: r.reconciliations || [], more: r.reconciliations_more, total: r.reconciliations_total || 0 },
 			batches: { rows: r.batches, more: r.batches_more, total: r.batches_total },
 		};
 		this.render("transactions");
+		this.render("reconciliations");
 		this.render("payments");
 		this.render("batches");
 	}
@@ -114,6 +119,26 @@ class SposRecovery {
 						]),
 					}) + this.more_html(list)
 					: S.empty_state(__("Nothing to recover. Every transaction is complete."), "check"),
+			}));
+			return;
+		}
+		if (section === "reconciliations") {
+			const cases = list.rows;
+			this.$body.find(".spos-reconciliations").html(S.panel({
+				title: __("Payments to reconcile"), count: list.total, count_state: list.total ? "alert" : "info",
+				body: cases.length
+					? S.table({
+						cols: [{ label: __("Business / invoice") }, { label: __("Customer") }, { label: __("On the site"), cls: "text-right" }, { label: __("POS, not posted"), cls: "text-right" },
+							{ label: __("Not identified"), cls: "text-right" }, { label: __("Problem") }, { label: "", cls: "text-right spos-actions-cell" }],
+						rows: cases.map((c) => [
+							`${S.site_badge(c.site_connection, c.site_connection)}<div class="spos-muted">${S.esc(c.remote_invoice)}</div>`,
+							`${S.esc(c.customer_name || "—")}<div class="spos-muted">${S.esc(c.source || "")}</div>`,
+							S.money(c.site_outstanding, c.currency), S.money(c.unposted, c.currency), S.money(c.unexplained, c.currency),
+							`<span class="spos-error-text">${S.esc(c.problem)}</span><div class="spos-muted">${S.datetime(c.detected_on)}</div>`,
+							r.can_retry ? `<button type="button" class="btn btn-xs btn-primary spos-review-payments" data-site="${S.esc(c.site_connection)}" data-invoice="${S.esc(c.remote_invoice)}">${__("Review payments")}</button>` : "",
+						]),
+					}) + this.more_html(list)
+					: S.empty_state(__("Every payment is identified."), "check"),
 			}));
 			return;
 		}

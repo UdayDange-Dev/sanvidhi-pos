@@ -18,6 +18,7 @@ TXN = "Sanvidhi POS Transaction"
 BATCH = "Sanvidhi Invoice Batch"
 PAYMENT = "Sanvidhi POS Payment"
 DUE = "Sanvidhi Due Collection"
+RECONCILIATION = "Sanvidhi Payment Reconciliation"
 NOT_COUNTED = ("Pending", "Failed", "Reversed")
 
 
@@ -26,30 +27,33 @@ def invoice_total(batch) -> float:
 
 
 def ledger(site: str, invoices: list[str]) -> dict[str, dict]:
-	"""{invoice: received_at_sale / received_later / refunded, and how much of it has a Payment Entry}."""
-	out = {name: frappe._dict(at_sale=0.0, later=0.0, refunded=0.0, posted=0.0, refund_posted=0.0) for name in invoices}
+	"""{invoice: received_at_sale / received_later / refunded, how much of it has a Payment Entry, and the payment rows}."""
+	out = {name: frappe._dict(at_sale=0.0, later=0.0, refunded=0.0, posted=0.0, refund_posted=0.0, rows=[]) for name in invoices}
 	if not invoices:
 		return out
 	# A payment recorded before businesses were mandatory belongs to the only business of its sale.
 	mine = """(p.intended_site = b.site_connection or (ifnull(p.intended_site, '') = '' and
 		(select count(*) from `tabSanvidhi Invoice Batch` o where o.transaction = b.transaction and o.status != 'Discarded') = 1))"""
+	fields = """p.name as payment, p.parent, p.parenttype, p.mode_of_payment, p.amount, p.reference_no, p.recorded_on, p.status, p.posting_status,
+		p.posting_due, p.posted_on, p.remote_payment_entry, p.idempotency_key"""
 	rows = frappe.db.sql(f"""
-		select b.remote_invoice as invoice, 'at_sale' as kind, p.amount, p.posting_status
+		select b.remote_invoice as invoice, b.remote_invoice as document, 'at_sale' as kind, {fields}
 		from `tabSanvidhi Invoice Batch` b join `tabSanvidhi POS Payment` p on p.parent = b.transaction and p.parenttype = %(txn)s
 		where b.site_connection = %(site)s and b.batch_type = 'Sale' and b.status = 'Submitted' and b.remote_invoice in %(invoices)s
 			and {mine} and p.status not in %(skip)s
 		union all
-		select b.return_against_invoice, 'refunded', p.amount, p.posting_status
+		select b.return_against_invoice, b.remote_invoice, 'refunded', {fields}
 		from `tabSanvidhi Invoice Batch` b join `tabSanvidhi POS Payment` p on p.parent = b.transaction and p.parenttype = %(txn)s
 		where b.site_connection = %(site)s and b.batch_type = 'Return' and b.status = 'Submitted' and b.return_against_invoice in %(invoices)s
 			and {mine} and p.status not in %(skip)s
 		union all
-		select p.remote_invoice, 'later', p.amount, p.posting_status
+		select p.remote_invoice, p.remote_invoice, 'later', {fields}
 		from `tabSanvidhi POS Payment` p
 		where p.parenttype = %(due)s and p.intended_site = %(site)s and p.remote_invoice in %(invoices)s and p.status not in %(skip)s
 		""", {"txn": TXN, "due": DUE, "site": site, "invoices": tuple(invoices), "skip": NOT_COUNTED}, as_dict=True)  # nosemgrep
 	for r in rows:
 		entry = out[r.invoice]
+		entry.rows.append(r)
 		entry[r.kind] = flt(entry[r.kind] + flt(r.amount), 3)
 		if r.posting_status == "Posted":
 			key = "refund_posted" if r.kind == "refunded" else "posted"
@@ -88,6 +92,8 @@ def sale_balances(txn) -> list[dict]:
 	batches = frappe.get_all(BATCH, filters={"transaction": txn.name, "status": ["!=", "Discarded"]},
 		fields=["site_connection", "status", "remote_invoice", "currency", "rounded_total", "grand_total"], order_by="creation asc")
 	names = site_names_map({b.site_connection for b in batches})
+	unclear = set(frappe.get_all(RECONCILIATION, filters={"status": "Reconciliation Required",
+		"remote_invoice": ["in", [b.remote_invoice for b in batches if b.remote_invoice] or [""]]}, fields=["site_connection", "remote_invoice"], as_list=True))
 	out = []
 	for b in batches:
 		invoiced = b.status == "Submitted" and bool(b.remote_invoice)
@@ -102,6 +108,8 @@ def sale_balances(txn) -> list[dict]:
 			row["at_sale"] = flt(sum(flt(p.amount) for p in txn.get("payments") or []
 				if p.intended_site == b.site_connection and p.status not in NOT_COUNTED), 3)
 		row["allocation_status"] = allocation_status(b.status, [p for p in txn.get("payments") or [] if p.intended_site == b.site_connection])
+		if (b.site_connection, b.remote_invoice) in unclear:
+			row["allocation_status"] = "Reconciliation Required"
 		row["collected"] = flt(row["at_sale"] + row["later"], 3)
 		row["remaining"] = max(flt(total - row["credited"] - row["collected"] + row["refunded"], 3), 0)
 		out.append(row)

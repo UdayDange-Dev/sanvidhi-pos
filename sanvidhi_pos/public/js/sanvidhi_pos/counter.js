@@ -492,10 +492,20 @@
 			}
 		});
 		line(`<b>${__("Total")}</b>`, q.total, flt(q.collected) - flt(q.excess), q.remaining_due, "is-total");
-		return S.table({
+		return excluded_html(q.excluded) + S.table({
 			cols: [{ label: __("Business") }, { label: q.amount_label || __("Invoice"), cls: "text-right" }, { label: __("Collected"), cls: "text-right" }, { label: __("Remaining due"), cls: "text-right" }],
 			cls: "spos-alloc", row_attr: (i) => `class="${rows[i].cls}"`, rows: rows.map((r) => r.cells),
 		});
+	}
+
+	// What a manager left out of a collection, with the reason. Rows of the preview and of a saved collection.
+	function excluded_html(rows) {
+		if (!rows || !rows.length) return "";
+		return `<div class="alert alert-warning spos-excluded"><b>${__("Left out of this collection")}</b>${rows.map((x) => {
+			const known = x.known != null ? x.known : x.outstanding_known;
+			return `<div>${S.site_badge(x.site_name, x.site_connection)} ${esc(x.invoice || x.remote_invoice || __("whole business"))} · ${known ? __("{0} open", [m(x.outstanding, x.currency)]) : __("amount not known")}
+				<div class="spos-muted">${esc(x.reason)}${x.excluded_by ? ` · ${esc(x.excluded_by)}` : ""}</div></div>`;
+		}).join("")}</div>`;
 	}
 
 	// What a customer pays, as entered at the counter, for a sale or for dues. The server shows how it is shared
@@ -738,11 +748,125 @@
 		return [
 			open && p.posting_due ? `<button type="button" class="btn btn-default btn-xs spos-post-retry" data-payment="${esc(p.name)}">${__("Post again")}</button>` : "",
 			open ? `<button type="button" class="btn btn-default btn-xs spos-post-link" data-payment="${esc(p.name)}">${__("Link Payment Entry")}</button>` : "",
+			p.intended_site && p.remote_invoice ? `<button type="button" class="btn btn-default btn-xs spos-review-payments" data-site="${esc(p.intended_site)}" data-invoice="${esc(p.remote_invoice)}">${__("Review payments")}</button>` : "",
 		].join("");
 	}
 
-	// Binds the two posting buttons. find(payment name) -> {parenttype, parent, label}
+	// Compare the POS payments of one invoice with the entries on its business site. A manager links an entry, states that
+	// it is other money, or undoes a link; the server verifies each on the site. Calls on_change once if anything changed.
+	async function review_payments(site, invoice, on_change) {
+		let r;
+		try {
+			r = await S.call("dues.review_payments", { site_connection: site, invoice }, { freeze: true, freeze_message: __("Reading the payments from the business site…") });
+		} catch (e) {
+			return; // shown by frappe
+		}
+		let changed = false;
+		const d = new frappe.ui.Dialog({ title: __("Review payments · {0}", [r.invoice]), size: "extra-large", fields: [{ fieldtype: "HTML", fieldname: "body" }] });
+		const $w = d.fields_dict.body.$wrapper;
+		const cur = () => r.currency;
+		const open = (p) => p.posting_status !== "Posted" && p.posting_status !== "Posting";
+		const ask = (title, info, label, fields, method, args) => {
+			const q = new frappe.ui.Dialog({
+				title, fields: [{ fieldtype: "HTML", fieldname: "info" }, ...fields, { fieldtype: "Small Text", fieldname: "reason", label: __("Reason"), reqd: 1, description: __("How do you know? This is kept with your name.") }],
+				primary_action_label: label,
+				primary_action: async (v) => {
+					try {
+						const out = await S.call(method, args(v), { freeze: true });
+						changed = true;
+						q.hide();
+						if (out.review) {
+							r = out.review;
+							render();
+						} else {
+							frappe.show_alert({ message: __("Saved. The site could not be read again."), indicator: "orange" });
+							d.hide();
+						}
+					} catch (e) {
+						/* shown by frappe */
+					}
+				},
+			});
+			q.fields_dict.info.$wrapper.html(info);
+			q.show();
+		};
+		const signs = (c) => c.signs.map((s) => {
+			const p = r.payments.find((x) => x.payment === s.payment) || {};
+			const same = [s.key && __("POS key (this is the payment)"), s.source && __("POS number"), s.reference && __("reference"), s.amount && __("amount"), s.method && __("method"), s.date && __("date")].filter(Boolean);
+			return `<div class="spos-muted">${esc(p.parent)} ${m(p.amount, cur())}: ${same.length ? __("same {0}", [same.join(", ")]) : __("nothing in common")}</div>`;
+		}).join("");
+		const render = () => {
+			const row = (label, value) => `<div><span>${label}</span><span>${value}</span></div>`;
+			$w.html(`<div class="spos-stack">
+				<div class="alert ${r.required ? "alert-warning" : "alert-success"}">${r.required ? `<b>${__("Reconciliation required.")}</b> ${esc(r.problem)} ${__("Until this is decided, nothing is collected or posted for this invoice.")}` : __("The payments of this invoice are identified.")}</div>
+				<div class="spos-kv-list">
+					${row(__("Business"), S.site_badge(r.site_name, r.site_connection))}
+					${row(__("Invoice total"), m(r.total, cur()))}
+					${row(__("Outstanding on the site"), `<b>${m(r.site_outstanding, cur())}</b>`)}
+					${row(__("Received at the POS, not posted"), m(r.unposted, cur()))}
+					${flt(r.refund_unposted) ? row(__("Refunded at the POS, not posted"), m(r.refund_unposted, cur())) : ""}
+					${row(__("On the site, not identified"), m(flt(r.unexplained) + flt(r.open_refund), cur()))}
+					${row(__("Due"), r.required ? __("not known") : `<b>${m(r.due, cur())}</b>`)}
+				</div>
+				<div><h6>${__("Payments at the POS")}</h6>${r.payments.length ? S.table({
+					cols: [{ label: __("Sale or collection") }, { label: __("Method") }, { label: __("Amount"), cls: "text-right" }, { label: __("Payment Entry") }, { label: "", cls: "text-right spos-actions-cell" }],
+					rows: r.payments.map((p, i) => [`<b>${esc(p.parent)}</b><div class="spos-muted">${S.datetime(p.recorded_on)}</div>`, `${esc(p.mode_of_payment)}<div class="spos-muted">${esc(p.reference_no || "")}</div>`,
+						`${p.refund ? "−" : ""}${m(p.amount, cur())}`, `${S.indicator(p.posting_status)} <span class="spos-muted">${esc(p.remote_payment_entry || "")}</span>${p.missing ? `<div class="spos-error-text">${__("No longer pays this invoice on the site")}</div>` : ""}`,
+						p.posting_status === "Posted" ? `<button type="button" class="btn btn-default btn-xs spos-release" data-i="${i}">${__("Undo link")}</button>` : ""]),
+				}) : `<div class="spos-muted">${__("None.")}</div>`}</div>
+				<div><h6>${__("Payment Entries on the site that nobody has identified")}</h6>${r.candidates.length ? S.table({
+					cols: [{ label: __("Payment Entry") }, { label: __("Date / method") }, { label: __("Amount"), cls: "text-right" }, { label: __("In common with the POS") }, { label: "", cls: "text-right spos-actions-cell" }],
+					rows: r.candidates.map((c, i) => [`<b>${esc(c.voucher)}</b><div class="spos-muted">${esc(c.document)}</div>`, `${esc(frappe.datetime.str_to_user(c.posting_date))}<div class="spos-muted">${esc([c.mode_of_payment, c.reference_no].filter(Boolean).join(" · "))}</div>`,
+						m(c.left, cur()), signs(c) || `<span class="spos-muted">—</span>`,
+						`<div class="spos-pay-actions">${r.payments.some((p) => open(p) && p.document === c.document) ? `<button type="button" class="btn btn-default btn-xs spos-same" data-i="${i}">${__("It is this payment")}</button>` : ""}
+							<button type="button" class="btn btn-default btn-xs spos-separate" data-i="${i}">${__("It is other money")}</button></div>`]),
+				}) + `<div class="spos-note">${__("The same amount, date or method does not prove that it is the same money. Check the receipt, the bank or the customer.")}</div>` : `<div class="spos-muted">${__("None.")}</div>`}</div>
+				${flt(r.not_an_entry) ? `<div><h6>${__("Other difference")}</h6><div>${__("{0} was paid without a Payment Entry, for example by a Journal Entry.", [m(r.not_an_entry, cur())])}
+					<button type="button" class="btn btn-default btn-xs spos-journal">${__("Name the Journal Entry")}</button></div></div>` : ""}
+				${r.decisions.length ? `<div><h6>${__("Decisions")}</h6>${S.table({
+					cols: [{ label: __("Decision") }, { label: __("Voucher") }, { label: __("Amount"), cls: "text-right" }, { label: __("Reason") }, { label: __("By") }],
+					rows: r.decisions.map((x) => [esc(__(x.action)), `${esc(x.voucher || "—")}<div class="spos-muted">${esc(x.payment_parent || "")}</div>`, m(x.amount, cur()), esc(x.reason), `${esc(frappe.user.full_name(x.decided_by))}<div class="spos-muted">${S.datetime(x.decided_on)}</div>`]),
+				})}</div>` : ""}
+				<div class="spos-note">${__("Nothing is changed on the business site. A wrong entry is corrected there, in ERPNext.")}</div></div>`);
+		};
+		const base = { site_connection: r.site_connection, invoice: r.invoice };
+		const at = (list, e) => list[cint($(e.currentTarget).attr("data-i"))];
+		$w.on("click", ".spos-same", (e) => {
+			const c = at(r.candidates, e);
+			const options = r.payments.filter((p) => open(p) && p.document === c.document);
+			const key = c.signs.find((s) => s.key);
+			ask(__("Link {0}", [c.voucher]), `<div class="spos-note">${__("The POS payment was entered in ERPNext as this Payment Entry. It is counted once.")}</div>`, __("Check and link"),
+				[{ fieldtype: "Select", fieldname: "payment", label: __("POS payment"), reqd: 1, default: key ? key.payment : options.length === 1 ? options[0].payment : "",
+					options: options.map((p) => ({ value: p.payment, label: `${p.parent} · ${p.mode_of_payment} · ${format_currency(p.amount, cur())}` })) }],
+				"dues.link_payment_entry", (v) => {
+					const p = options.find((x) => x.payment === v.payment);
+					return { parenttype: p.parenttype, parent: p.parent, payment: p.payment, payment_entry: c.voucher, reason: v.reason };
+				});
+		});
+		$w.on("click", ".spos-separate", (e) => {
+			const c = at(r.candidates, e);
+			ask(__("{0} is other money", [c.voucher]), `<div class="spos-note">${__("{0} was paid in addition to what the POS received. Both lower what the customer owes.", [m(c.left, cur())])}</div>`, __("Confirm"), [],
+				"dues.confirm_independent", (v) => ({ ...base, voucher_type: "Payment Entry", voucher: c.voucher, reason: v.reason }));
+		});
+		$w.on("click", ".spos-journal", () => ask(__("Other money in a Journal Entry"), `<div class="spos-note">${__("The entry is checked on the site: submitted, and paying this invoice.")}</div>`, __("Check and confirm"),
+			[{ fieldtype: "Data", fieldname: "voucher", label: __("Journal Entry on the business site"), reqd: 1 }], "dues.confirm_independent", (v) => ({ ...base, voucher_type: "Journal Entry", voucher: v.voucher, reason: v.reason })));
+		$w.on("click", ".spos-release", (e) => {
+			const p = at(r.payments, e);
+			ask(__("Undo the link to {0}", [p.remote_payment_entry]), `<div class="spos-note">${__("For an entry that was cancelled on the site, or linked by mistake. An entry made by the POS that is still valid stays linked.")}</div>`, __("Undo link"), [],
+				"dues.release_payment_entry", (v) => ({ parenttype: p.parenttype, parent: p.parent, payment: p.payment, reason: v.reason }));
+		});
+		d.onhide = () => changed && on_change && on_change();
+		d.$wrapper.addClass("spos-review-dialog");
+		d.show();
+		render();
+	}
+
+	// Binds the posting buttons. find(payment name) -> {parenttype, parent, label}
 	function bind_posting($el, find, done) {
+		$el.on("click", ".spos-review-payments", (e) => {
+			e.stopPropagation();
+			review_payments($(e.currentTarget).attr("data-site"), $(e.currentTarget).attr("data-invoice"), done);
+		});
 		$el.on("click", ".spos-post-retry", async (e) => {
 			e.stopPropagation();
 			const payment = $(e.currentTarget).attr("data-payment");
@@ -764,11 +888,12 @@
 				fields: [
 					{ fieldtype: "HTML", fieldname: "info" },
 					{ fieldtype: "Data", fieldname: "payment_entry", label: __("Payment Entry on the business site"), reqd: 1 },
+					{ fieldtype: "Small Text", fieldname: "reason", label: __("Reason"), reqd: 1, description: __("How do you know that this is the same money?") },
 				],
 				primary_action_label: __("Check and link"),
 				primary_action: async (v) => {
 					try {
-						await S.call("dues.link_payment_entry", { parenttype: p.parenttype, parent: p.parent, payment, payment_entry: v.payment_entry }, { freeze: true });
+						await S.call("dues.link_payment_entry", { parenttype: p.parenttype, parent: p.parent, payment, payment_entry: v.payment_entry, reason: v.reason }, { freeze: true });
 						d.hide();
 						frappe.show_alert({ message: __("Payment Entry linked."), indicator: "green" });
 						done();
@@ -848,5 +973,5 @@
 		return d;
 	}
 
-	S.counter = { figures_html, session_html, open_dialog, movement_dialog, close_dialog, review_dialog, show_session, variance_html, tender_dialog, refund_dialog, payments_html, posting_actions, bind_posting, allocation_html, PARENT, settle_dialog, count_grid, count_table };
+	S.counter = { figures_html, session_html, open_dialog, movement_dialog, close_dialog, review_dialog, show_session, variance_html, tender_dialog, refund_dialog, payments_html, posting_actions, bind_posting, review_payments, excluded_html, allocation_html, PARENT, settle_dialog, count_grid, count_table };
 })();

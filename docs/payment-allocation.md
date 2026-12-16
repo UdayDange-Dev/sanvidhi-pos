@@ -64,12 +64,28 @@ A payment can be zero: the whole sale is then due. Payment status: *Unpaid*, *Pa
 profile at that moment, including invoices that were not made by the POS. Money the POS has received but not yet
 posted is deducted, and so are credit notes not yet set off, so the same due is not collected twice.
 
-On **Record payment** the balances are read again. If anything changed, nothing is saved and the new figures are
-shown. A collection is stored as one **Sanvidhi Due Collection** (`SPOS-DUE-…`) with its invoices and payments. The
+On **Record payment** the balances are read again. If anything changed (a balance, a problem, what is left out),
+nothing is saved and the new figures are shown. The sales are then locked and compared once more before saving. A collection is stored as one **Sanvidhi Due Collection** (`SPOS-DUE-…`) with its invoices and payments. The
 page lists earlier collections and prints a receipt.
 
-- **A business that does not answer** blocks the collection, because the proportions would be wrong without it. Try
-  again, or a manager can leave it out; that is recorded.
+- **Every business of the POS profile takes part**, and one problem stops the whole collection, because the proportions
+  would be wrong without that business or invoice. The server decides this; the page only shows it.
+
+| What stops it | Solution |
+|---|---|
+| The customer is not linked on a business | Link or create the customer on the Customers page |
+| The linked customer is missing or disabled there | Correct the link |
+| The site is down, refuses access, is disabled or was not tested since its URL changed | Solve it on the Site Connection |
+| Payments of an invoice are not identified | *Review payments* ([section 17](#17-money-entered-on-the-business-site)) |
+| An invoice is in another currency | Collect it separately |
+| The sale of an invoice is still being recovered | Finish it in Invoice Recovery |
+
+- **Leaving out.** A manager or administrator can collect without a business or a single invoice, with a reason. The
+  collection stores the business, invoice, customer, reason, user, time, and the outstanding amount if it was known
+  (otherwise it says that it was not). The preview and the receipt view show it. What is owed there stays owed. A
+  cashier cannot do this, also not by calling the API.
+- **Currency.** The currency of every invoice is read. A collection has one: the company's own if anything is due in it.
+  Invoices in another currency are shown and stop the collection. Nothing is converted.
 - **Reversing** a collection recorded by mistake: managers only, with a reason, while its counter session is open
   and nothing was posted or settled. The rows stay and become *Reversed*.
 
@@ -119,7 +135,9 @@ nothing is recorded twice. Until then the payment shows *Waiting for the invoice
 - A row is claimed and saved before the first call, so two workers cannot send it.
 - **Invoice Recovery → Payments not posted to the business** lists failed and uncertain payments.
 - **Link Payment Entry** records an entry that was made by hand. The site must confirm that it is submitted, belongs
-  to the same customer and invoice, and covers the amount.
+  to the same customer and invoice, and covers the amount. A reason is required.
+- Nothing is posted for an invoice that has a payment the POS cannot identify. The row becomes *Failed* and names the
+  entry. While another payment of the same invoice has no clear outcome, the next one waits.
 
 ## 12. Returns and refunds
 
@@ -146,7 +164,9 @@ the expected cash, and figures of a closed session never change.
 | Take a payment, leave an amount due | own sales | ✓ | ✓ | — |
 | Collect dues | on their profiles | ✓ | ✓ | — |
 | See collections | own | all | all | all |
-| Correct payments, leave a business out, reverse, settle, post again, link | — | ✓ | ✓ | — |
+| Correct payments, reverse, settle, post again | — | ✓ | ✓ | — |
+| Leave a business or invoice out | — | ✓ | ✓ | — |
+| Review payments, link, undo a link, confirm other money | — | ✓ | ✓ | see the list |
 | Switch posting on | — | — | ✓ | — |
 
 Amounts, balances and shares from the browser are never trusted. Confirmed payments cannot be edited or deleted: a
@@ -157,8 +177,14 @@ correction marks the old rows *Reversed* and adds new ones. Credentials stay on 
 | Message or state | What to do |
 |---|---|
 | *The balances changed* while collecting | Check the new figures with the customer and record again. |
-| A business could not be read | Test its Site Connection. Try again, or a manager leaves it out. |
+| A business could not be read | Test its Site Connection. Try again, or a manager leaves it out with a reason. |
+| *Permission Denied* for Payment Entry while reading dues | The integration user needs read access to Payment Entry, also while posting is off. |
 | Customer not linked on a business | *Set up everywhere* on the Customers page. It only does what is missing and never merges customers. |
+| *It may be the same money* | Manager: *Review payments*, then decide. Check the receipt, the bank or the customer first. |
+| *… no longer pays this document on the site* | The linked entry was cancelled or changed there. *Review payments → Undo link*, then post again or link the new entry. |
+| *Link* says that the entry does not cover the payment | It pays less of this invoice than the POS received. Correct the entry in that business's ERPNext. |
+| Invoice in another currency | Leave it out with a reason, or leave out the others and collect it alone. |
+| *Payments are being posted … right now* | Wait a moment and load the balances again. |
 | *No valid account for …* | Administrator: *Set Payment Accounts* on the Site Connection. |
 | Posting *Failed* | Read the reason in Invoice Recovery, fix it on the business site, then *Post again*. |
 | Posting *Outcome Unknown* | Wait 3 minutes; it is checked automatically. Then *Post again*, which looks for the entry first. |
@@ -173,10 +199,62 @@ correction marks the old rows *Reversed* and adds new ones. Credentials stay on 
 - A posted entry can only be cancelled in the business's own ERPNext.
 - While posting is off, an invoice stays unpaid on its site although the POS has received the money. Collect Dues
   takes this into account; reports on the business site do not.
-- If somebody enters an unposted POS payment by hand on the business site, link it. Otherwise it is deducted twice
-  from the due.
+- A payment entered by hand can only be linked if it is a Payment Entry. If the POS money was entered as a Journal
+  Entry, leave the invoice out and have an accountant replace it with a Payment Entry.
+- An invoice that is fully paid on its site is not read for dues. If the POS also received money for it, the customer
+  overpaid: this is found when the payment is posted or reviewed, not before.
+- Only the businesses of the POS profile take part. What a customer owes a business outside it is not shown.
+- If the POS receives money for an invoice that was already partly paid on the site, those earlier payments are
+  remembered as separate. A Payment Entry that is entered late but dated earlier is still asked about.
 - If an invoice never succeeds, its money stays recorded and waiting. Refunding it is a manual decision.
 - ERPNext may refuse an entry for an invoice whose payment terms template allocates by term. It then shows as *Failed*.
 - Whole-bill discounts and promotions are those of each business's ERPNext and the item discount of the POS. A
   discount shared across businesses is not implemented.
 - Settlement between businesses is not implemented.
+
+## 17. Money entered on the business site
+
+Each ERPNext is authoritative for what is open on its invoices. The POS subtracts what it received and has not
+posted. If that money was *also* entered in ERPNext by hand, the site has already subtracted it, and subtracting it
+again would make the customer owe too little. The POS therefore compares, per invoice:
+
+```
+not identified = invoice total − outstanding on the site − posted by the POS − credit notes used − confirmed as other money
+```
+
+| State | Meaning | Effect on the due |
+|---|---|---|
+| Collected, not posted | The POS has the money, the site does not know | Subtracted by the POS |
+| Posted or linked | One Payment Entry belongs to this payment | Subtracted by the site only |
+| Other money | Confirmed by a manager, or paid on the site before the POS received anything | Subtracted by the site, in addition to the POS payment |
+| Possibly the same, or not identified | Money on the site *and* unposted money at the POS | **Reconciliation Required**: the due is not known |
+| Reconciled | Every amount is identified | Due is certain |
+
+While an invoice is *Reconciliation Required*, nothing is collected or posted for it, also not through a payment
+correction. It is listed under **Invoice Recovery → Payments to reconcile** and on Collect Dues. If the customer could
+not owe anything whatever the answer is, the case is listed but does not stop a collection.
+
+**The same amount, date or method is never taken as proof.** They are shown to help, nothing more. Only the key that
+the POS writes into its own entries identifies a payment.
+
+### What a manager does
+
+*Review payments* reads the invoice from the site again and shows its outstanding amount, the POS payments, and the
+Payment Entries nobody has identified.
+
+| Decision | When | What happens |
+|---|---|---|
+| **It is this payment** | The POS payment was entered by hand | Entry is checked on the site and linked; counted once |
+| **It is other money** | The customer paid in addition | Both amounts lower the due |
+| **Name the Journal Entry** | The difference is not a Payment Entry, and is other money | The Journal Entry is checked on the site |
+| **Undo link** | The entry was cancelled there, or the link was a mistake | The payment is *not posted* again |
+
+Every decision needs a reason. The **Sanvidhi Payment Reconciliation** of the invoice keeps it with the user, time,
+voucher, POS payment and result; it cannot be edited or deleted. The figures are read again afterwards. Nothing is
+changed on the business site: a wrong entry is corrected there by an accountant.
+
+Example: 600 due, the POS received 300, and the site now shows 300 outstanding.
+
+- Linked: 300 were paid once, **300** are due.
+- Other money: 300 + 300 were paid, **0** are due.
+- Undecided: the due is not known, so nothing is collected.

@@ -111,6 +111,7 @@ Besides Frappe's defaults, these indexes back the busiest queries (audit finding
 | `tabSanvidhi Invoice Batch` | `site_invoice_index`, `site_return_index` | `site_connection` with `remote_invoice` / `return_against_invoice` | The POS sale and credit notes behind an invoice (dues) |
 | `tabSanvidhi POS Payment` | `posting_index` | `posting_status, posting_due` | Payments waiting to be posted; recovery list |
 | `tabSanvidhi POS Payment` | `remote_invoice` | `remote_invoice` | Money received for an invoice |
+| `tabSanvidhi Payment Reconciliation` | `remote_invoice`, `status_modified_index` | `remote_invoice` / `status, modified` | The case of an invoice; list in Invoice Recovery |
 | `tabSanvidhi Operation Log` | `transaction_ref_index` | `transaction_ref` | Audit history of a transaction |
 
 Single-column indexes are `search_index` on the field in the DocType JSON. Composite ones are created by

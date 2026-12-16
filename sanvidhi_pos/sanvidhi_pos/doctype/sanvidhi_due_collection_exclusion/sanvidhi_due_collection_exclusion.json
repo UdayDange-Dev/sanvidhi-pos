@@ -1,0 +1,113 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-16 02:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "site_connection",
+  "remote_invoice",
+  "customer",
+  "remote_customer",
+  "problem",
+  "outstanding",
+  "outstanding_known",
+  "currency",
+  "reason",
+  "excluded_by",
+  "excluded_on"
+ ],
+ "fields": [
+  {
+   "fieldname": "site_connection",
+   "fieldtype": "Link",
+   "label": "Business",
+   "read_only": 1,
+   "options": "Sanvidhi Site Connection",
+   "in_list_view": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "remote_invoice",
+   "fieldtype": "Data",
+   "label": "Sales Invoice",
+   "read_only": 1,
+   "in_list_view": 1,
+   "description": "Empty: the whole business was left out."
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer",
+   "read_only": 1,
+   "options": "Customer"
+  },
+  {
+   "fieldname": "remote_customer",
+   "fieldtype": "Data",
+   "label": "Customer on Business Site",
+   "read_only": 1
+  },
+  {
+   "fieldname": "problem",
+   "fieldtype": "Small Text",
+   "label": "Why It Could Not Be Collected",
+   "read_only": 1
+  },
+  {
+   "fieldname": "outstanding",
+   "fieldtype": "Float",
+   "label": "Known Outstanding",
+   "read_only": 1,
+   "in_list_view": 1,
+   "precision": "3"
+  },
+  {
+   "fieldname": "outstanding_known",
+   "fieldtype": "Check",
+   "label": "Outstanding Was Known",
+   "read_only": 1
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Data",
+   "label": "Currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "read_only": 1,
+   "in_list_view": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "excluded_by",
+   "fieldtype": "Link",
+   "label": "Left Out By",
+   "read_only": 1,
+   "options": "User",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "excluded_on",
+   "fieldtype": "Datetime",
+   "label": "Left Out On",
+   "read_only": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-16 02:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sanvidhi POS",
+ "name": "Sanvidhi Due Collection Exclusion",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "ASC",
+ "states": []
+}

@@ -1,0 +1,236 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "format:{site_connection}::{remote_invoice}",
+ "creation": "2026-12-16 02:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "site_connection",
+  "remote_invoice",
+  "status",
+  "problem",
+  "cb1",
+  "customer",
+  "customer_name",
+  "remote_customer",
+  "source",
+  "sb1",
+  "currency",
+  "invoice_total",
+  "site_outstanding",
+  "cb2",
+  "unposted",
+  "unexplained",
+  "sb2",
+  "detected_on",
+  "detected_by",
+  "cb3",
+  "resolved_on",
+  "resolved_by",
+  "sb3",
+  "decisions"
+ ],
+ "fields": [
+  {
+   "fieldname": "site_connection",
+   "fieldtype": "Link",
+   "label": "Business",
+   "read_only": 1,
+   "options": "Sanvidhi Site Connection",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "remote_invoice",
+   "fieldtype": "Data",
+   "label": "Sales Invoice",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "read_only": 1,
+   "options": "Reconciliation Required\nReconciled",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "problem",
+   "fieldtype": "Small Text",
+   "label": "Problem",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer",
+   "read_only": 1,
+   "options": "Customer"
+  },
+  {
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "label": "Customer Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "remote_customer",
+   "fieldtype": "Data",
+   "label": "Customer on Business Site",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Data",
+   "label": "Sale or Collection",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb1",
+   "fieldtype": "Section Break",
+   "label": "Figures When Last Read"
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Data",
+   "label": "Currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "invoice_total",
+   "fieldtype": "Float",
+   "label": "Invoice Total",
+   "read_only": 1,
+   "precision": "3"
+  },
+  {
+   "fieldname": "site_outstanding",
+   "fieldtype": "Float",
+   "label": "Outstanding on the Site",
+   "read_only": 1,
+   "precision": "3",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "cb2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "unposted",
+   "fieldtype": "Float",
+   "label": "Received at the POS, Not Posted",
+   "read_only": 1,
+   "precision": "3"
+  },
+  {
+   "fieldname": "unexplained",
+   "fieldtype": "Float",
+   "label": "Entered on the Site, Not Identified",
+   "read_only": 1,
+   "precision": "3"
+  },
+  {
+   "fieldname": "sb2",
+   "fieldtype": "Section Break",
+   "label": "History"
+  },
+  {
+   "fieldname": "detected_on",
+   "fieldtype": "Datetime",
+   "label": "Detected On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "detected_by",
+   "fieldtype": "Link",
+   "label": "Detected By",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "cb3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "resolved_on",
+   "fieldtype": "Datetime",
+   "label": "Reconciled On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "resolved_by",
+   "fieldtype": "Link",
+   "label": "Reconciled By",
+   "read_only": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "sb3",
+   "fieldtype": "Section Break",
+   "label": "Decisions"
+  },
+  {
+   "fieldname": "decisions",
+   "fieldtype": "Table",
+   "label": "Decisions",
+   "read_only": 1,
+   "options": "Sanvidhi Payment Reconciliation Decision"
+  }
+ ],
+ "in_create": 1,
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-16 02:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sanvidhi POS",
+ "name": "Sanvidhi Payment Reconciliation",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Sanvidhi POS Administrator",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Sanvidhi POS Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Sanvidhi POS Auditor",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

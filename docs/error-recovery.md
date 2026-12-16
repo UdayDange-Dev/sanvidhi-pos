@@ -28,7 +28,9 @@ changes, and only then creates or submits what is truly missing.
 | A worker crashed or stalled while holding a transaction | Its lock expires after at most 3 minutes; meanwhile the transaction answers "busy". A stalled worker that resumes finds its lock gone, stops before its next request or save, and a "Transaction Lock Lost" entry is logged. | Refresh. Prepare again or retry: drafts and invoices are found on each business site by key first, never duplicated. |
 | Payment Entry refused by a business site | Posting **Failed**; the payment stays recorded. | Fix the cause, then **Post again** in Invoice Recovery. |
 | No clear answer while creating a Payment Entry | Posting **Outcome Unknown**. | Automatic after 3 minutes: the site is searched for the payment's key first, so no second entry is made. |
-| A business is down while dues are collected | Nothing is recorded. | Try again, or a manager leaves the business out. |
+| A business is down while dues are collected | Nothing is recorded. | Try again, or a manager leaves the business out with a reason. |
+| A payment was entered on the business site that may be the one the POS received | Invoice is **Reconciliation Required**: nothing is collected or posted for it. | A manager: Invoice Recovery → **Review payments** ([details](payment-allocation.md#17-money-entered-on-the-business-site)). |
+| A linked Payment Entry was cancelled on the site | Invoice is **Reconciliation Required**. | **Review payments → Undo link**, then post again or link the new entry. |
 | Balances changed between showing and recording dues | Nothing is recorded. | Check the new allocation and record again. |
 
 ## Retrying
@@ -50,4 +52,5 @@ payloads are never logged. Managers and auditors see the log on the transaction 
 - Cancel a submitted invoice (cancellation policy is an open business decision; use a return).
 - Move a failed business's items to another business.
 - Settle money between businesses, or move one business's share of a payment to another.
+- Decide that a payment on a business site is, or is not, the one the POS received.
 - Create a Payment Entry again after somebody cancelled it on the business site.
