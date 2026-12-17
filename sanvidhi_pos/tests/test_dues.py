@@ -364,6 +364,24 @@ class TestCollectDues(DueTestCase):
 		with self.assertRaises(InvalidStateError):  # the drawer was counted
 			due_service.reverse(doc.name, "too late")
 
+	def test_card_and_upi_never_touch_the_drawer_and_cash_counts_once(self):
+		self.old_dues()
+		s = self.open(cash=200).name
+		doc = self.collect([{"mode_of_payment": CARD, "amount": 300}, {"mode_of_payment": UPI, "amount": 100, "reference_no": "U7"}])
+		self.assertEqual(self.shares(doc.name, DUE), {ASFSL: 240, SAI: 160})
+		f = self.fig(s)
+		self.assertEqual((f["cash_dues"], f["non_cash_total"], f["expected_cash"]), (0, 400, 200))
+		b = self.balances()
+		for _click in range(2):  # the same request twice: one collection, cash counted once
+			cash_doc = self.collect(cash(100), b, "same-cash")
+		self.assertEqual((self.shares(cash_doc.name, DUE), self.collections()), ({ASFSL: 60, SAI: 40}, 2))
+		self.assertEqual((self.fig(s)["cash_dues"], self.fig(s)["expected_cash"]), (100, 300))
+		closed = counter_service.close_session(s, counted(300))
+		self.assertEqual((closed.variance, closed.cash_dues), (0, 100))
+		with self.assertRaises(SanvidhiPOSError):  # no open drawer: nothing is recorded
+			self.collect(cash(100))
+		self.assertEqual((self.collections(), self.balances()["total_due"]), (2, 500))
+
 	def test_settle_due_payment(self):
 		self.old_dues()
 		self.open()
