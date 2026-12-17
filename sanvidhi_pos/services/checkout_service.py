@@ -8,7 +8,9 @@
       └──back_to_cart─────┘                                     └──retry (failed batches only)
 
 prepare  For each site in the cart: create a draft Sales Invoice there. The site prices it, applies
-         its pricing rules, taxes and GST, and validates it. We read its figures back and check stock.
+         its pricing rules, item discounts, taxes and GST, and validates it. We read its figures back and check
+         stock. Then the bill discount is shared between the sites on their own net totals and set on each draft
+         (discount_service); every site's applied discounts are checked against what the POS asked for.
 confirm  The cashier accepts exactly the preview they saw (matched by hash), with what the customer paid. The
          server shares it between the businesses (payment_service); what is missing must be confirmed as due,
          for a known customer. Both are saved together. Duplicate clicks are answered with the current state.
@@ -26,7 +28,8 @@ from frappe.utils import add_to_date, flt, get_datetime, now_datetime
 
 from sanvidhi_pos.integrations.erpnext_site_client import SiteClient
 from sanvidhi_pos.integrations.site_registry import get_connection, site_names_map
-from sanvidhi_pos.services import balance_service, counter_service, invoice_service, payment_service, posting_service
+from sanvidhi_pos.integrations import remote_invoice_service as remote
+from sanvidhi_pos.services import balance_service, counter_service, discount_service, invoice_service, payment_service, posting_service
 from sanvidhi_pos.services.customer_service import resolve_remote_customer
 from sanvidhi_pos.services.product_service import live_stock
 from sanvidhi_pos.utils.audit import log_operation
@@ -81,8 +84,13 @@ def prepare(transaction: str) -> dict:
 
 	for site, rows in groups.items():
 		_prepare_site(txn, site, rows, kind)
+	if kind == "Sale":
+		_apply_bill_discount(txn, groups)
 
 	batches = invoice_service.batches_of(txn.name)
+	txn.item_discount_total = flt(sum(flt(b.item_discount_total) for b in batches), 2)
+	txn.bill_discount_amount = flt(sum(abs(flt(b.bill_discount_amount)) for b in batches), 2)
+	txn.discount_total = flt(txn.item_discount_total + txn.bill_discount_amount, 2)
 	ready = bool(batches) and all(b.status == "Draft Created" for b in batches) and len(batches) == len(groups)
 	txn.status = "Pending"
 	txn.prepared_on = now_datetime()
@@ -116,7 +124,12 @@ def _prepare_site(txn, site: str, rows: list, kind: str) -> None:
 
 		invoice_service.delete_remote_drafts(client, conn, batch)
 		doc = invoice_service.create_draft_for_batch(client, conn, batch, txn)
-		invoice_service.apply_remote_doc(batch, doc, txn)
+		summary = invoice_service.apply_remote_doc(batch, doc, txn)
+		if kind == "Sale":
+			# The bill discount is added once every site is priced; here the draft must carry none.
+			discount_service.verify_sale(conn.site_name, rows, summary["items"], summary["discount_amount"], 0)
+		else:
+			_verify_return_discount(conn, summary, invoice_service.return_bill_discount(txn, site))
 		batch.status = "Draft Created"
 		batch.draft_created_on = now_datetime()
 		batch.confirmed_grand_total = None
@@ -141,6 +154,59 @@ def _prepare_site(txn, site: str, rows: list, kind: str) -> None:
 		if batch is not None:
 			batch.save(ignore_permissions=True)
 			commit()
+
+
+def _verify_return_discount(conn, summary: dict, expected) -> None:
+	if expected is None:
+		return
+	applied = abs(flt(summary.get("discount_amount")))
+	if abs(applied - flt(expected)) > discount_service.TOLERANCE:
+		raise SanvidhiPOSError(_("{0} returned a bill discount of {1} on the credit note, not the {2} these items carried. The return is blocked.").format(
+			conn.site_name, applied, flt(expected)))
+
+
+def _apply_bill_discount(txn, groups) -> None:
+	"""Share the bill discount between the sites, set each share on its draft and check what the site did with it."""
+	if not txn.bill_discount_type:
+		return
+	batches = [b for b in invoice_service.batches_of(txn.name) if b.site_connection in groups]
+	if len(batches) != len(groups) or any(b.status != "Draft Created" for b in batches):
+		return  # some site has no draft: the preview is not ready, and the next prepare starts again
+	profile = frappe.get_cached_doc("Sanvidhi POS Profile", txn.pos_profile)
+	eligible = {b.site_connection: flt(b.eligible_total) for b in batches}
+	try:
+		amount = discount_service.bill_amount(profile, txn.bill_discount_type, txn.bill_discount_value, sum(eligible.values()))
+		shares = discount_service.allocate_bill(amount, eligible)
+	except SanvidhiPOSError as e:
+		for b in batches:
+			_hold(b, "Validation", str(e))
+		log_operation("Checkout Prepare", "Failed", transaction=txn.name, message=str(e))
+		return
+	for b in batches:
+		portion = shares.get(b.site_connection) or 0
+		if not portion:
+			continue
+		try:
+			conn = get_connection(b.site_connection, purpose="invoice")
+			client = SiteClient(conn, transaction=txn.name, batch=b.name)
+			doc = remote.set_bill_discount(client, b.remote_invoice, discount_service.bill_fields(portion))
+			summary = invoice_service.apply_remote_doc(b, doc, txn)
+			discount_service.verify_sale(conn.site_name, invoice_service.site_items(txn, b.site_connection), summary["items"],
+				summary["discount_amount"], portion)
+		except (RemoteSiteError, SanvidhiPOSError) as e:
+			_hold(b, getattr(e, "error_type", "Validation"), str(e))
+			log_operation("Checkout Prepare", "Failed", site=b.site_connection, transaction=txn.name, batch=b.name, message=str(e))
+		finally:
+			b.save(ignore_permissions=True)
+			commit()
+
+
+def _hold(batch, error_type: str, message: str) -> None:
+	batch.status = "Pending"
+	batch.error_type = error_type
+	batch.last_error = message[:1000]
+	batch.save(ignore_permissions=True)
+	commit()
 
 
 def _original_batch(txn, site: str, required: bool = True):
@@ -185,14 +251,21 @@ def build_preview(txn) -> dict:
 			"remote_invoice": b.remote_invoice,
 			"remote_customer": b.remote_customer,
 			"currency": b.currency,
+			"gross_total": b.gross_total,
+			"item_discount_total": b.item_discount_total,
+			"eligible_total": b.eligible_total,
+			"bill_discount_amount": b.bill_discount_amount,
 			"net_total": b.net_total,
+			**discount_service.tax_breakdown(frappe.parse_json(b.taxes_json or "[]")),
 			"total_taxes": b.total_taxes,
 			"grand_total": b.grand_total,
 			"rounded_total": b.rounded_total,
 			"taxes": frappe.parse_json(b.taxes_json or "[]"),
 			"error": b.last_error if b.status != "Draft Created" else None,
 			"items": [{"item_code": r.item_code, "item_name": r.item_name, "qty": r.qty, "uom": r.uom,
-				"discount_percentage": r.discount_percentage, "rate": r.remote_rate, "amount": r.remote_amount} for r in rows],
+				"discount_type": r.discount_type, "discount_value": r.discount_value, "discount_percentage": r.discount_percentage,
+				"price_list_rate": r.remote_price_list_rate, "rate": r.remote_rate, "amount": r.remote_amount,
+				"bill_discount": r.remote_bill_discount, "net_amount": r.remote_net_amount} for r in rows],
 		})
 	totals: dict[str, float] = {}
 	for s in sites:
@@ -209,6 +282,14 @@ def build_preview(txn) -> dict:
 		"preview_hash": txn.preview_hash,
 		"expires_at": expires_at,
 		"sites": sites,
+		"discounts": {
+			"bill_discount": {"discount_type": txn.bill_discount_type, "discount_value": txn.bill_discount_value,
+				"reason": txn.bill_discount_reason} if txn.bill_discount_type else None,
+			"gross_total": flt(sum(flt(s["gross_total"]) for s in sites), 2),
+			"item_discount_total": txn.item_discount_total,
+			"bill_discount_amount": txn.bill_discount_amount,
+			"discount_total": txn.discount_total,
+		},
 		"totals_by_currency": totals,
 		"payments": payment_service.tenders_of(txn.payments),
 	}
@@ -238,6 +319,7 @@ def confirm(transaction: str, preview_hash_value: str, request_id: str | None = 
 		raise InvalidStateError(_("Every business site must have a prepared invoice before confirming."))
 	if not txn.is_return:
 		payment_service.apply_confirmed(txn, payments, due_amount)
+		discount_service.record(txn, batches)
 	for b in batches:
 		b.confirmed_grand_total = b.grand_total
 		b.save(ignore_permissions=True)

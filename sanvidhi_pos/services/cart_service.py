@@ -3,7 +3,8 @@
 
 """The unified cart. A cart is a `Sanvidhi POS Transaction` in status Draft.
 
-The browser sends only what the cashier chose: (site, item code, quantity, UOM, discount %).
+The browser sends only what the cashier chose: (site, item code, quantity, UOM, item discount) and the bill
+discount. Discount figures are worked out here (discount_service).
 Everything else comes from the server: the product cache supplies the estimate shown while
 shopping, and each business site prices its own invoice at checkout. Prices sent by a browser are
 ignored.
@@ -16,26 +17,28 @@ from frappe import _
 from frappe.utils import flt, now_datetime
 
 from sanvidhi_pos.integrations.site_registry import get_connection, profile_sites
+from sanvidhi_pos.services import discount_service
 from sanvidhi_pos.utils.exceptions import InvalidStateError, SanvidhiPOSError, SiteUnavailableError
 from sanvidhi_pos.utils.locks import guarded, transaction_guard
 from sanvidhi_pos.utils.idempotency import new_transaction_uuid
 from sanvidhi_pos.utils.permissions import require_profile, require_transaction_access
-from sanvidhi_pos.utils.validators import MAX_CART_LINES, clean_text, validate_percentage, validate_qty
+from sanvidhi_pos.utils.validators import MAX_CART_LINES, clean_text, validate_qty
 
 TXN = "Sanvidhi POS Transaction"
 EDITABLE_STATUSES = ("Draft",)
 
 
 def save_cart(pos_profile: str, items: list[dict], customer: str | None = None, terminal: str | None = None,
-	transaction: str | None = None) -> "frappe.model.document.Document":
+	transaction: str | None = None, bill_discount: dict | None = None) -> "frappe.model.document.Document":
+	"""bill_discount: {discount_type, discount_value, reason}; an empty value removes it, None keeps the cart's."""
 	if not transaction:
-		return _save_cart(pos_profile, items, customer, terminal, None)
+		return _save_cart(pos_profile, items, customer, terminal, None, bill_discount)
 	# An edit must not land while a checkout of this cart is being prepared on the business sites.
 	with transaction_guard(transaction):
-		return _save_cart(pos_profile, items, customer, terminal, transaction)
+		return _save_cart(pos_profile, items, customer, terminal, transaction, bill_discount)
 
 
-def _save_cart(pos_profile, items, customer, terminal, transaction):
+def _save_cart(pos_profile, items, customer, terminal, transaction, bill_discount=None):
 	profile = require_profile(pos_profile)
 	if terminal:
 		term = frappe.db.get_value("Sanvidhi POS Terminal", terminal, ["pos_profile", "enabled"], as_dict=True)
@@ -65,7 +68,9 @@ def _save_cart(pos_profile, items, customer, terminal, transaction):
 	txn.customer = customer or None
 	txn.posting_datetime = now_datetime()
 	txn.set("items", validated_lines(profile, items))
-	update_totals(txn)
+	if bill_discount is not None:
+		set_bill_discount(txn, bill_discount)
+	update_totals(txn, profile)
 	txn.flags.ignore_permissions = True
 	txn.save() if not txn.is_new() else txn.insert()
 	if terminal:
@@ -82,7 +87,6 @@ def validated_lines(profile, items) -> list[dict]:
 		raise SanvidhiPOSError(_("A cart can hold at most {0} lines.").format(MAX_CART_LINES))
 
 	allowed_sites = set(profile_sites(profile))
-	max_discount = flt(profile.max_discount_percentage) if profile.allow_discount else 0
 	merged: dict[tuple, dict] = {}
 	connections = {}
 
@@ -106,16 +110,16 @@ def validated_lines(profile, items) -> list[dict]:
 			raise SanvidhiPOSError(_("Item {0} is not available from {1}.").format(item_code, conn.site_name))
 
 		qty = validate_qty(raw.get("qty"))
-		discount = validate_percentage(raw.get("discount_percentage"), maximum=max_discount) if raw.get("discount_percentage") else 0
-		if discount and not profile.allow_discount:
-			raise SanvidhiPOSError(_("Discounts are not allowed on profile {0}.").format(profile.name))
+		discount_type, discount_value = discount_service.parse(raw.get("discount_type"), raw.get("discount_value"), raw.get("discount_percentage"))
+		reason = clean_text(raw.get("discount_reason")) if discount_type else ""
 
 		uoms = {u["uom"]: flt(u.get("conversion_factor")) or 1 for u in json.loads(product.uoms_json or "[]")}
 		uom = clean_text(raw.get("uom")) or product.stock_uom
 		if uom not in uoms:
 			raise SanvidhiPOSError(_("UOM {0} is not allowed for {1}.").format(uom, item_code))
 
-		key = (site, item_code, uom, discount)
+		# Equal lines merge. A rupee discount belongs to the line it was typed on, so such lines never merge.
+		key = (site, item_code, uom, discount_type, discount_value, reason, len(merged) if discount_type == "Amount" else 0)
 		if key in merged:
 			merged[key]["qty"] = validate_qty(merged[key]["qty"] + qty)
 			continue
@@ -127,19 +131,46 @@ def validated_lines(profile, items) -> list[dict]:
 			"uom": uom,
 			"conversion_factor": uoms[uom],
 			"estimated_rate": flt(product.selling_rate) * uoms[uom],
-			"discount_percentage": discount,
+			"discount_type": discount_type,
+			"discount_value": discount_value,
+			"discount_reason": reason,
 			"company": conn.company,
 			"warehouse": conn.default_warehouse,
 			"price_list": conn.selling_price_list,
 			"stock_qty_at_add": product.stock_qty,
 			"product": product.name,
 		}
-	return list(merged.values())
+	lines = list(merged.values())
+	for line in lines:
+		line.update(discount_service.item_discount(profile, line["item_code"], line.pop("discount_type"), line.pop("discount_value"),
+			line["qty"], line["estimated_rate"], line.pop("discount_reason")))
+	return lines
 
 
-def update_totals(txn) -> None:
+def set_bill_discount(txn, bill_discount) -> None:
+	if isinstance(bill_discount, str):
+		bill_discount = json.loads(bill_discount) if bill_discount.strip() else {}
+	if not isinstance(bill_discount, dict):
+		raise SanvidhiPOSError(_("Invalid bill discount."))
+	discount_type, value = discount_service.parse(bill_discount.get("discount_type"), bill_discount.get("discount_value"))
+	txn.bill_discount_type = discount_type
+	txn.bill_discount_value = value
+	txn.bill_discount_reason = (clean_text(bill_discount.get("reason")) or None) if discount_type else None
+
+
+def update_totals(txn, profile=None) -> None:
+	"""Estimates for the cart, before tax. The business sites decide the real figures at checkout."""
 	txn.total_qty = sum(flt(i.qty) for i in txn.items)
-	txn.estimated_total = sum(flt(i.estimated_rate) * flt(i.qty) * (1 - flt(i.discount_percentage) / 100) for i in txn.items)
+	gross = sum(flt(flt(i.estimated_rate) * flt(i.qty), 2) for i in txn.items)
+	item_discounts = sum(flt(i.line_discount) for i in txn.items)
+	bill = 0
+	if txn.bill_discount_type and not txn.is_return:
+		profile = profile or frappe.get_cached_doc("Sanvidhi POS Profile", txn.pos_profile)
+		bill = float(discount_service.bill_amount(profile, txn.bill_discount_type, txn.bill_discount_value, gross - item_discounts))
+	txn.item_discount_total = flt(item_discounts, 2)
+	txn.bill_discount_amount = flt(bill, 2)
+	txn.discount_total = flt(item_discounts + bill, 2)
+	txn.estimated_total = flt(gross - item_discounts - bill, 2)
 	sites = sorted({i.site_connection for i in txn.items})
 	txn.sites_involved = ", ".join(sites)
 
@@ -169,9 +200,16 @@ def cart_payload(txn) -> dict:
 		"customer": txn.customer,
 		"customer_name": txn.customer_name,
 		"items": [
-			{k: row.get(k) for k in ("site_connection", "item_code", "item_name", "qty", "uom", "discount_percentage",
+			{k: row.get(k) for k in ("site_connection", "item_code", "item_name", "qty", "uom", "discount_type", "discount_value",
+				"discount_percentage", "discount_amount", "line_discount", "discount_reason",
 				"estimated_rate", "remote_rate", "remote_amount", "stock_qty_at_add")}
 			for row in txn.items
 		],
+		"bill_discount": {"discount_type": txn.bill_discount_type, "discount_value": txn.bill_discount_value,
+			"reason": txn.bill_discount_reason} if txn.bill_discount_type else None,
+		"gross_total": flt(sum(flt(flt(i.estimated_rate) * flt(i.qty), 2) for i in txn.items), 2),
+		"item_discount_total": txn.item_discount_total,
+		"bill_discount_amount": txn.bill_discount_amount,
+		"discount_total": txn.discount_total,
 		"estimated_total": txn.estimated_total,
 	}

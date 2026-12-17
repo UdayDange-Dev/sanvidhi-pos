@@ -11,12 +11,10 @@
   "naming_series",
   "status",
   "is_return",
-  "return_against",
   "cb_head",
   "posting_datetime",
   "pos_profile",
   "terminal",
-  "counter_session",
   "cashier",
   "cb_cust",
   "customer",
@@ -33,6 +31,14 @@
   "collected_amount",
   "due_amount",
   "currency",
+  "sb_discounts",
+  "bill_discount_type",
+  "bill_discount_value",
+  "bill_discount_reason",
+  "cb_disc",
+  "item_discount_total",
+  "bill_discount_amount",
+  "discount_total",
   "sb_invoices",
   "sites_involved",
   "cb_inv",
@@ -47,7 +53,9 @@
   "prepared_on",
   "confirmed_on",
   "completed_on",
-  "last_error"
+  "last_error",
+  "return_against",
+  "counter_session"
  ],
  "fields": [
   {
@@ -212,6 +220,56 @@
    "read_only": 1
   },
   {
+   "fieldname": "sb_discounts",
+   "fieldtype": "Section Break",
+   "label": "Discounts",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "bill_discount_type",
+   "fieldtype": "Select",
+   "label": "Bill Discount Type",
+   "read_only": 1,
+   "options": "\nPercentage\nAmount"
+  },
+  {
+   "fieldname": "bill_discount_value",
+   "fieldtype": "Float",
+   "label": "Bill Discount Entered",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bill_discount_reason",
+   "fieldtype": "Data",
+   "label": "Bill Discount Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_disc",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "item_discount_total",
+   "fieldtype": "Currency",
+   "label": "Item Discounts",
+   "read_only": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "bill_discount_amount",
+   "fieldtype": "Currency",
+   "label": "Bill Discount",
+   "read_only": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "discount_total",
+   "fieldtype": "Currency",
+   "label": "Total Discount",
+   "read_only": 1,
+   "options": "currency"
+  },
+  {
    "fieldname": "sb_invoices",
    "fieldtype": "Section Break",
    "label": "Invoices"
@@ -319,7 +377,7 @@
  "index_web_pages_for_search": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-16 00:00:00.000000",
+ "modified": "2026-12-17 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS Transaction",

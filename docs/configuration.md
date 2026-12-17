@@ -41,7 +41,7 @@ A profile is a selling configuration. Each one has:
 - **Users** — cashiers allowed to use it. Managers and administrators can use every profile.
 - **Default Customer** (optional), **Allow Discount** with **Max Discount %**, **Allow Returns**.
 
-Discounts are percentages sent to ERPNext as input; ERPNext applies them and its pricing rules.
+Cashiers apply item and bill discounts (percentage or amount) without approval, within **Max Discount %**; only administrators and managers can change the profile. ERPNext applies them with its own pricing rules and GST. See [discounts.md](discounts.md).
 
 ## POS Counters
 

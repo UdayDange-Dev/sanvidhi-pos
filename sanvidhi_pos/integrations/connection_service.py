@@ -123,6 +123,10 @@ def _run_checks(conn, client: SiteClient, report: _Report, details: dict) -> Non
 		needed = [p for p in ("create", "submit", "delete") if not perms.get(p)]
 		report.add("invoice_permissions", _("Invoice permissions"), not needed,
 			_("Missing Sales Invoice permission: {0}").format(", ".join(needed)) if needed else _("Create, submit and delete drafts"))
+		# A bill discount is set on the draft after it is priced (frappe.client.set_value). Sales without one do not need it.
+		report.add("invoice_discount_permission", _("Bill discounts"), True,
+			_("Can edit drafts") if perms.get("write") else _("No write permission on Sales Invoice: checkouts with a bill discount will be refused by this site."),
+			warning=not perms.get("write"))
 	else:
 		report.add("invoice_permissions", _("Invoice permissions"), True,
 			_("No Sales Invoice exists yet for this company, so create/submit rights could not be confirmed."), warning=True)

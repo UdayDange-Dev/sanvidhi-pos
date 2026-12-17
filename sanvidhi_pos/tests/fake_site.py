@@ -108,7 +108,12 @@ class FakeSite:
 		api_secret: str = "test-secret", user: str = "pos-integration@example.test"):
 		self.host = host
 		self.company = company
-		self.invoice_permissions = {"read": 1, "create": 1, "submit": 1, "delete": 1}
+		self.invoice_permissions = {"read": 1, "create": 1, "write": 1, "submit": 1, "delete": 1}
+		# Taxes as the site's templates would book them. "single": one 18% row (older tests); "intra": CGST + SGST;
+		# "inter": IGST. item_tax_rates: {item_code: rate} like an Item Tax Template (0 = exempt / nil rated).
+		self.gst_mode = "single"
+		self.item_tax_rates: dict[str, float] = {}
+		self.pricing_rules: dict[str, float] = {}  # {item_code: discount %} applied when the POS sends no discount
 		self.currency = currency
 		self.api_key = api_key
 		self.api_secret = api_secret
@@ -294,6 +299,8 @@ class FakeSite:
 			return self._submit(body["doc"])
 		if name == "frappe.client.delete":
 			return self._delete(body["doctype"], body["name"])
+		if name == "frappe.client.set_value":
+			return self._set_value(body)
 		if name == "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return":
 			return self._make_sales_return(body["source_name"])
 		raise RemoteError(404, f"Method {name} not found", "frappe.exceptions.DoesNotExistError")
@@ -399,26 +406,84 @@ class FakeSite:
 			item = next((i for i in self.tables["Item"] if i["name"] == line["item_code"] and not i["disabled"]), None)
 			if not item:
 				raise RemoteError(417, f"Item {line['item_code']} not found")
+			extra = {}
 			if doc.get("is_return"):
 				rate = float(line["rate"]) if "rate" in line else 0.0
 			else:
 				price = next((p for p in self.tables["Item Price"] if p["item_code"] == line["item_code"]), None)
 				if not price:
 					raise RemoteError(417, f"Item Price not found for {line['item_code']}")
-				factor = self._factor(item, line.get("uom"))
-				rate = round(price["price_list_rate"] * factor * (1 - float(line.get("discount_percentage") or 0) / 100), 2)
+				plr = round(price["price_list_rate"] * self._factor(item, line.get("uom")), 2)
+				pct = line.get("discount_percentage")
+				if pct is None and line.get("discount_amount") is None and line["item_code"] in self.pricing_rules:
+					pct = self.pricing_rules[line["item_code"]]
+				pct = float(pct or 0)
+				per_unit = round(plr * pct / 100, 2) if pct else float(line.get("discount_amount") or 0)
+				rate = round(plr - per_unit, 2)
+				extra = {"price_list_rate": plr, "discount_percentage": pct, "discount_amount": per_unit,
+					"pricing_rules": '["PRLE-0001"]' if line["item_code"] in self.pricing_rules else ""}
 			qty = float(line["qty"])
-			items.append({**line, "name": f"{name}-row{idx}", "idx": idx, "item_name": item["item_name"], "rate": rate,
-				"amount": round(rate * qty, 2), "conversion_factor": self._factor(item, line.get("uom"))})
-		net = round(sum(i["amount"] for i in items), 2)
-		tax = round(net * TAX_RATE / 100, 2)
-		grand = round(net + tax, 2)
+			items.append({**line, **extra, "name": f"{name}-row{idx}", "idx": idx, "item_name": item["item_name"], "rate": rate,
+				"conversion_factor": self._factor(item, line.get("uom"))})
 		row = {"is_return": 0, **doc, "name": name, "docstatus": 0, "currency": self.currency, "items": items, "party_account_currency": self.currency,
-			"debit_to": "Debtors - AST", "posting_date": self.today,
-			"net_total": net, "total_taxes_and_charges": tax, "grand_total": grand, "rounded_total": round(grand),
-			"outstanding_amount": round(grand), "taxes": [{"description": f"GST {TAX_RATE:g}%", "rate": TAX_RATE, "tax_amount": tax}]}
+			"debit_to": "Debtors - AST", "posting_date": self.today}
+		self._calculate(row)
 		self.tables["Sales Invoice"].append(row)
 		return row
+
+	def _calculate(self, row: dict) -> None:
+		"""ERPNext's order: item discount -> amount -> bill discount on the net total -> taxes per item rate -> totals."""
+		items = row["items"]
+		for i in items:
+			i["amount"] = round(float(i["rate"]) * float(i["qty"]), 2)
+			i["net_amount"] = i["amount"]
+			i["distributed_discount_amount"] = 0.0
+		total = round(sum(i["amount"] for i in items), 2)
+		discount = float(row.get("discount_amount") or 0)
+		if row.get("additional_discount_percentage"):
+			discount = round(total * float(row["additional_discount_percentage"]) / 100, 2)
+		if discount:
+			if row.get("apply_discount_on") != "Net Total":
+				raise RemoteError(417, "This fake site only applies a bill discount on the Net Total")
+			if (total >= 0 and discount > total) or (total < 0 and discount < total):
+				raise RemoteError(417, f"Additional Discount Amount ({discount}) cannot exceed the total before such discount ({total})")
+			given = 0.0
+			for n, i in enumerate(items):
+				part = round(discount - given, 2) if n == len(items) - 1 else round(discount * i["amount"] / total, 2)
+				given = round(given + part, 2)
+				i["distributed_discount_amount"] = part
+				i["net_amount"] = round(i["amount"] - part, 2)
+		net = round(sum(i["net_amount"] for i in items), 2)
+		rate_of = lambda i: float(self.item_tax_rates.get(i["item_code"], TAX_RATE))  # noqa: E731
+		taxes = []
+		if self.gst_mode == "single":
+			tax = round(sum(i["net_amount"] * rate_of(i) / 100 for i in items), 2)
+			taxes.append({"description": f"GST {TAX_RATE:g}%", "rate": TAX_RATE, "tax_amount": tax})
+		else:
+			heads = (("CGST", "cgst", 2), ("SGST", "sgst", 2)) if self.gst_mode == "intra" else (("IGST", "igst", 1),)
+			for head, kind, split in heads:
+				tax = round(sum(i["net_amount"] * rate_of(i) / split / 100 for i in items), 2)
+				taxes.append({"description": head, "account_head": f"Output Tax {head} - AST", "gst_tax_type": kind,
+					"rate": 0, "tax_amount": tax, "tax_amount_after_discount_amount": tax})
+		tax = round(sum(t["tax_amount"] for t in taxes), 2)
+		grand = round(net + tax, 2)
+		row.update({"total": total, "discount_amount": discount, "net_total": net, "total_taxes_and_charges": tax, "grand_total": grand,
+			"rounded_total": round(grand), "outstanding_amount": round(grand), "taxes": taxes})
+
+	def _set_value(self, body: dict) -> dict:
+		if body.get("doctype") != "Sales Invoice":
+			raise RemoteError(417, "Only Sales Invoice is supported by the fake site")
+		if not self.invoice_permissions.get("write"):
+			raise RemoteError(403, "No permission to write Sales Invoice", "frappe.exceptions.PermissionError")
+		row = self._find_invoice(body["name"])
+		if row["docstatus"] != 0:
+			raise RemoteError(417, "Cannot edit a submitted document", "frappe.exceptions.UpdateAfterSubmitError")
+		values = body["fieldname"]
+		if isinstance(values, str):
+			values = json.loads(values)
+		row.update(values)
+		self._calculate(row)
+		return copy.deepcopy(row)
 
 	def _factor(self, item: dict, uom: str | None) -> float:
 		if not uom or uom == item["stock_uom"]:
@@ -473,7 +538,11 @@ class FakeSite:
 		ret = {k: copy.deepcopy(v) for k, v in src.items() if k not in ("name", "docstatus", "items", "taxes")}
 		ret.update({"doctype": "Sales Invoice", "is_return": 1, "return_against": source_name, "docstatus": 0})
 		ret["items"] = [{"item_code": i["item_code"], "qty": -abs(i["qty"]), "stock_qty": -abs(i["qty"]), "uom": i.get("uom"),
-			"warehouse": i.get("warehouse"), "rate": i["rate"], "sales_invoice_item": i["name"]} for i in src["items"]]
+			"warehouse": i.get("warehouse"), "rate": i["rate"], "price_list_rate": i.get("price_list_rate"),
+			"discount_percentage": i.get("discount_percentage"), "discount_amount": i.get("discount_amount"),
+			"sales_invoice_item": i["name"]} for i in src["items"]]
+		# As ERPNext v16 does: the whole bill discount is copied, even onto a partial return.
+		ret["discount_amount"] = -float(src.get("discount_amount") or 0)
 		return ret
 
 

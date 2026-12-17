@@ -89,6 +89,12 @@ class SposTerminal {
 						<div class="spos-cart-lines"></div>
 						<div class="spos-totals">
 							<div><span>${__("Items")}</span><span class="spos-total-qty">0</span></div>
+							<div class="spos-disc-row spos-hide"><span>${__("Subtotal")}</span><span class="spos-subtotal"></span></div>
+							<div class="spos-disc-row spos-hide"><span>${__("Item discounts")}</span><span class="spos-item-disc"></span></div>
+							<div class="spos-bill-row">
+								<button class="btn btn-default btn-xs spos-bill-disc-btn">${__("Apply Bill Discount")}</button>
+								<span class="spos-bill-disc"></span>
+							</div>
 							<div><span>${__("Estimated total")}</span><span class="spos-grand spos-est-total">—</span></div>
 							<div class="spos-note">${__("Final prices, taxes and GST are calculated by each business at checkout.")}</div>
 						</div>
@@ -152,7 +158,8 @@ class SposTerminal {
 		this.$lines.on("click", ".spos-remove", (e) => this.remove_line(this.line_idx(e)));
 		this.$lines.on("change", ".spos-qty-input", (e) => this.set_qty(this.line_idx(e), $(e.target).val()));
 		this.$lines.on("change", ".spos-uom", (e) => this.set_uom(this.line_idx(e), $(e.target).val()));
-		this.$lines.on("change", ".spos-disc", (e) => this.set_discount(this.line_idx(e), $(e.target).val()));
+		this.$lines.on("click", ".spos-disc-btn", (e) => this.discount_dialog(this.line_idx(e)));
+		this.$body.find(".spos-bill-disc-btn").on("click", () => this.discount_dialog(null));
 	}
 
 	bind_keys() {
@@ -367,7 +374,7 @@ class SposTerminal {
 			frappe.show_alert({ message: __("{0} has no selling price on {1}.", [this.S.esc(p.item_name), this.S.esc(p.site_name)]), indicator: "red" });
 			return;
 		}
-		let line = this.lines.find((l) => l.site_connection === p.site_connection && l.item_code === p.item_code && l.uom === p.stock_uom && !flt(l.discount_percentage));
+		let line = this.lines.find((l) => l.site_connection === p.site_connection && l.item_code === p.item_code && l.uom === p.stock_uom && !l.discount_type);
 		if (line) line.qty = flt(line.qty) + 1;
 		else {
 			line = {
@@ -382,7 +389,9 @@ class SposTerminal {
 				currency: p.currency,
 				stock_qty: p.stock_qty,
 				is_stock_item: p.is_stock_item,
-				discount_percentage: 0,
+				discount_type: null,
+				discount_value: 0,
+				discount_reason: "",
 			};
 			this.lines.push(line);
 		}
@@ -420,17 +429,115 @@ class SposTerminal {
 		this.changed();
 	}
 
-	set_discount(i, value) {
-		const l = this.lines[i];
-		if (!l) return;
-		const max = flt(this.profile.max_discount_percentage);
-		let pct = Math.max(0, flt(value));
-		if (pct > max) {
-			frappe.show_alert({ message: __("Maximum discount is {0}%.", [max]), indicator: "orange" });
-			pct = max;
+	// Item (i = line index) or bill (i = null) discount. No approval: the cashier applies it within the profile's
+	// limit. These figures are a preview; the server recalculates and checks every one of them.
+	discount_dialog(i) {
+		const S = this.S;
+		const bill = i === null;
+		const l = bill ? null : this.lines[i];
+		if (!bill && !l) return;
+		if (!this.profile.allow_discount) {
+			frappe.show_alert({ message: __("Discounts are not allowed on this POS profile."), indicator: "orange" });
+			return;
 		}
-		l.discount_percentage = pct;
+		const current = bill ? this.bill_discount || {} : { discount_type: l.discount_type, discount_value: l.discount_value, reason: l.discount_reason };
+		const base = bill ? this.eligible_estimate() : this.line_rate(l) * flt(l.qty);
+		const max = flt(this.profile.max_discount_percentage);
+		let show = () => ({});
+		const d = new frappe.ui.Dialog({
+			title: bill ? __("Bill Discount") : __("Discount · {0}", [l.item_name]),
+			fields: [
+				{ fieldtype: "HTML", fieldname: "info" },
+				{ fieldtype: "Select", fieldname: "discount_type", label: __("Discount type"), reqd: 1, default: current.discount_type || "Percentage",
+					options: [{ value: "Percentage", label: __("Percentage (%)") }, { value: "Amount", label: bill ? __("Amount off the bill") : __("Amount off this line") }],
+					onchange: () => show() },
+				{ fieldtype: "Float", fieldname: "discount_value", label: __("Discount"), default: current.discount_value || null, onchange: () => show() },
+				{ fieldtype: "Data", fieldname: "reason", label: __("Reason (optional)"), default: current.reason || "" },
+				{ fieldtype: "HTML", fieldname: "result" },
+			],
+		});
+		// Read what is in the boxes now. Not d.get_values(): in a dialog it calls refresh_input() on a required field whose
+		// value is not committed yet, which rewrites the box and wipes what the cashier is typing.
+		const read = () => ({
+			discount_type: d.fields_dict.discount_type.$input.val() || "Percentage",
+			discount_value: flt(d.fields_dict.discount_value.$input.val()),
+			reason: (d.fields_dict.reason.$input.val() || "").trim(),
+		});
+		show = () => {
+			const v = read();
+			const r = this.discount_of(v.discount_type, v.discount_value, base, bill ? 1 : flt(l.qty));
+			d.fields_dict.result.$wrapper.html(r.error
+				? `<div class="spos-error-text">${S.esc(r.error)}</div>`
+				: `<div class="spos-disc-preview"><span>${__("Before discount")}</span><b>${S.money(base)}</b><span>${__("Discount")}</span><b>− ${S.money(r.amount)}</b>
+					<span>${__("After discount")}</span><b>${S.money(base - r.amount)}</b></div>`);
+			return r;
+		};
+		d.fields_dict.info.$wrapper.html(`<div class="spos-muted">${bill
+			? __("Applied after item discounts and before GST, and shared between the businesses in proportion to their bills.")
+			: __("Original value {0}.", [S.money(base, l.currency)])} ${max < 100 ? __("At most {0}%.", [max]) : ""}</div>`);
+		d.fields_dict.discount_value.$input.on("input", () => setTimeout(show, 0)); // while typing, before the field commits its value
+		show();
+		d.set_primary_action(__("Apply"), () => {
+			const v = read();
+			if (show().error) return;
+			if (!v.discount_value) {
+				frappe.show_alert({ message: __("Enter a discount, or use Remove discount."), indicator: "orange" });
+				return;
+			}
+			this.set_discount(i, v);
+			d.hide();
+		});
+		if (current.discount_type) {
+			d.set_secondary_action_label(__("Remove discount"));
+			d.set_secondary_action(() => {
+				this.set_discount(i, null);
+				d.hide();
+			});
+		}
+		d.show();
+	}
+
+	discount_of(type, value, base, qty) {
+		const max = flt(this.profile.max_discount_percentage);
+		value = flt(value);
+		if (!value) return { amount: 0 };
+		if (value < 0) return { error: __("A discount cannot be negative.") };
+		if (type === "Percentage") {
+			if (value > max) return { error: __("Discount must be between 0 and {0}%.", [max]) };
+			return { amount: flt(base * value / 100, 2) };
+		}
+		if (value > flt(base, 2)) return { error: __("The discount is more than the value {0}.", [this.S.money(base)]) };
+		const per_unit = Math.floor(flt(value / (qty || 1), 6) * 100) / 100;
+		const amount = flt(per_unit * (qty || 1), 2);
+		if (base && amount * 100 > base * max + 0.0001) return { error: __("That is more than {0}% of the value.", [max]) };
+		return { amount, per_unit };
+	}
+
+	set_discount(i, entry) {
+		if (i === null) {
+			this.bill_discount = entry;
+		} else {
+			const l = this.lines[i];
+			if (!l) return;
+			l.discount_type = entry ? entry.discount_type : null;
+			l.discount_value = entry ? entry.discount_value : 0;
+			l.discount_reason = entry ? entry.reason : "";
+		}
 		this.changed();
+	}
+
+	line_discount(l) {
+		if (!l.discount_type) return 0;
+		return flt(this.discount_of(l.discount_type, l.discount_value, this.line_rate(l) * flt(l.qty), flt(l.qty)).amount);
+	}
+
+	eligible_estimate() {
+		return this.lines.reduce((s, l) => s + this.line_rate(l) * flt(l.qty) - this.line_discount(l), 0);
+	}
+
+	bill_estimate() {
+		if (!this.bill_discount) return 0;
+		return flt(this.discount_of(this.bill_discount.discount_type, this.bill_discount.discount_value, this.eligible_estimate(), 1).amount);
 	}
 
 	remove_line(i) {
@@ -443,7 +550,7 @@ class SposTerminal {
 	}
 
 	line_total(l) {
-		return this.line_rate(l) * flt(l.qty) * (1 - flt(l.discount_percentage) / 100);
+		return this.line_rate(l) * flt(l.qty) - this.line_discount(l);
 	}
 
 	render_cart() {
@@ -469,6 +576,20 @@ class SposTerminal {
 		const qty = this.lines.reduce((s, l) => s + flt(l.qty), 0);
 		const by_currency = {};
 		this.lines.forEach((l) => (by_currency[l.currency || ""] = (by_currency[l.currency || ""] || 0) + this.line_total(l)));
+		const item_disc = this.lines.reduce((s, l) => s + this.line_discount(l), 0);
+		const bill_disc = this.bill_estimate();
+		const single = Object.keys(by_currency).length <= 1;
+		if (single && bill_disc) Object.keys(by_currency).forEach((c) => (by_currency[c] -= bill_disc));
+		const subtotal = this.lines.reduce((s, l) => s + this.line_rate(l) * flt(l.qty), 0);
+		this.$body.find(".spos-disc-row").toggleClass("spos-hide", !(item_disc || bill_disc));
+		this.$body.find(".spos-subtotal").html(S.money(subtotal));
+		this.$body.find(".spos-item-disc").html(item_disc ? `− ${S.money(item_disc)}` : S.money(0));
+		const b = this.bill_discount;
+		this.$body.find(".spos-bill-disc").html(b
+			? `<span class="spos-disc-chip">${b.discount_type === "Percentage" ? S.esc(flt(b.discount_value)) + "%" : S.money(b.discount_value)}</span> − ${S.money(bill_disc)}`
+			: "");
+		this.$body.find(".spos-bill-disc-btn").text(b ? __("Edit Bill Discount") : __("Apply Bill Discount"))
+			.prop("disabled", !this.lines.length).toggle(!!this.profile && !!this.profile.allow_discount);
 		this.$body.find(".spos-total-qty").text(flt(qty));
 		this.update_cart_jump(qty);
 		this.$body.find(".spos-est-total").html(Object.entries(by_currency).map(([c, v]) => S.money(v, c)).join(" + ") || "—");
@@ -483,8 +604,13 @@ class SposTerminal {
 			? `<select class="form-control spos-uom">${l.uoms.map((u) => `<option ${u.uom === l.uom ? "selected" : ""} value="${S.esc(u.uom)}">${S.esc(u.uom)}</option>`).join("")}</select>`
 			: `<span>${S.esc(l.uom)}</span>`;
 		const disc = this.profile.allow_discount
-			? `<span>${__("Disc %")}</span><input type="number" min="0" max="${flt(this.profile.max_discount_percentage)}" step="0.5" class="form-control spos-disc" value="${flt(l.discount_percentage)}">`
+			? `<button class="btn btn-default btn-xs spos-disc-btn">${l.discount_type ? __("Edit discount") : __("Discount")}</button>`
 			: "";
+		const off = this.line_discount(l);
+		const chip = l.discount_type
+			? `<span class="spos-disc-chip" title="${S.esc(l.discount_reason || "")}">${l.discount_type === "Percentage" ? "−" + S.esc(flt(l.discount_value)) + "%" : "− " + S.money(off, l.currency)}</span>`
+			: "";
+		const was = off ? `<div class="spos-was">${S.money(this.line_rate(l) * flt(l.qty), l.currency)}</div>` : "";
 		const low = l.is_stock_item && this.stock_needed(l) > flt(l.stock_qty) ? `<span class="spos-stock-out">${__("Only {0} in stock", [flt(l.stock_qty)])}</span>` : "";
 		return `<div class="spos-line" data-line="${i}">
 			<div><div class="spos-lname" title="${S.esc(l.item_name)}">${S.esc(l.item_name)}</div>
@@ -494,8 +620,8 @@ class SposTerminal {
 				<input type="number" class="form-control spos-qty-input" min="0" step="any" value="${flt(l.qty)}" aria-label="${__("Quantity")}">
 				<button class="btn btn-default spos-inc" aria-label="${__("Increase")}">+</button>
 			</div>
-			<div class="spos-line-total">${S.money(this.line_total(l), l.currency)}</div>
-			<div class="spos-line-tools">${uoms}${disc}${low}<a class="spos-remove text-danger" role="button" tabindex="0">${__("Remove")}</a></div>
+			<div class="spos-line-total">${was}${S.money(this.line_total(l), l.currency)}</div>
+			<div class="spos-line-tools">${uoms}${disc}${chip}${low}<a class="spos-remove text-danger" role="button" tabindex="0">${__("Remove")}</a></div>
 		</div>`;
 	}
 
@@ -526,8 +652,10 @@ class SposTerminal {
 				const r = await this.S.call("checkout.save_cart", {
 					pos_profile: this.profile.name,
 					items: JSON.stringify(this.lines.map((l) => ({
-						site_connection: l.site_connection, item_code: l.item_code, qty: l.qty, uom: l.uom, discount_percentage: l.discount_percentage,
+						site_connection: l.site_connection, item_code: l.item_code, qty: l.qty, uom: l.uom,
+						discount_type: l.discount_type || null, discount_value: l.discount_type ? l.discount_value : 0, discount_reason: l.discount_reason || "",
 					}))),
+					bill_discount: JSON.stringify(this.bill_discount || {}),
 					customer: this.customer ? this.customer.name : null,
 					terminal: this.profile.terminal || null,
 					transaction: this.txn,
@@ -576,9 +704,12 @@ class SposTerminal {
 					currency: p.currency,
 					stock_qty: p.stock_qty != null ? p.stock_qty : i.stock_qty_at_add,
 					is_stock_item: p.is_stock_item,
-					discount_percentage: i.discount_percentage,
+					discount_type: i.discount_type || (flt(i.discount_percentage) ? "Percentage" : null),
+					discount_value: i.discount_type ? i.discount_value : flt(i.discount_percentage),
+					discount_reason: i.discount_reason || "",
 				};
 			});
+			this.bill_discount = cart.bill_discount || null;
 			this.txn = cart.name;
 			this.customer = cart.customer ? { name: cart.customer, customer_name: cart.customer_name } : null;
 			localStorage.setItem(this.storage_key(), cart.name);
@@ -592,6 +723,7 @@ class SposTerminal {
 
 	reset_cart() {
 		this.lines = [];
+		this.bill_discount = null;
 		this.txn = null;
 		this.customer = null;
 		this.$body.find(".spos-cust-sites").empty();
@@ -623,6 +755,7 @@ class SposTerminal {
 		frappe.show_alert({ message: __("Cart {0} held.", [this.txn]), indicator: "blue" });
 		this.txn = null;
 		this.lines = [];
+		this.bill_discount = null;
 		this.customer = null;
 		localStorage.removeItem(this.storage_key());
 		this.$body.find(".spos-cust-sites").empty();
@@ -849,28 +982,54 @@ class SposTerminal {
 		};
 		const body = preview.sites
 			.map((s) => {
-				const items = s.items.map((i) => `<tr><td>${S.esc(i.item_name)}<div class="spos-muted">${S.esc(i.item_code)}</div></td>
-					<td class="text-right">${S.esc(i.qty)} ${S.esc(i.uom)}</td>
-					<td class="text-right">${i.discount_percentage ? S.esc(i.discount_percentage) + "%" : ""}</td>
-					<td class="text-right">${S.money(i.rate, s.currency)}</td><td class="text-right">${S.money(i.amount, s.currency)}</td></tr>`).join("");
-				const taxes = (s.taxes || []).map((t) => `<span>${S.esc(t.description)}: ${S.money(t.tax_amount, s.currency)}</span>`).join("");
+				const disc_label = (i) => (i.discount_type === "Amount" ? S.money(i.discount_value, s.currency) : flt(i.discount_percentage) ? S.esc(flt(i.discount_percentage)) + "%" : "");
+				// The shared table: on a narrow screen each line becomes a block of "label  value" rows instead of scrolling.
+				const items = S.table({
+					cols: [{ label: __("Item") }, { label: __("Qty"), cls: "text-right" }, { label: __("Price"), cls: "text-right" }, { label: __("Disc"), cls: "text-right" },
+						{ label: __("Rate"), cls: "text-right" }, { label: __("Amount"), cls: "text-right" }],
+					rows: s.items.map((i) => [
+						`${S.esc(i.item_name)}<div class="spos-muted">${S.esc(i.item_code)}</div>`,
+						`${S.esc(i.qty)} ${S.esc(i.uom)}`,
+						i.price_list_rate != null && flt(i.price_list_rate) !== flt(i.rate) ? `<span class="spos-was">${S.money(i.price_list_rate, s.currency)}</span>` : S.money(i.price_list_rate != null ? i.price_list_rate : i.rate, s.currency),
+						disc_label(i),
+						S.money(i.rate, s.currency),
+						S.money(i.amount, s.currency),
+					]),
+				});
+				const row = (label, value, cls = "") => `<div class="${cls}"><span>${label}</span><span>${value}</span></div>`;
+				const gst = [["CGST", s.cgst], ["SGST", s.sgst], ["IGST", s.igst], [__("Other taxes"), s.other_tax]]
+					.filter(([, v]) => flt(v)).map(([k, v]) => row(k, S.money(v, s.currency))).join("");
+				const summary = `<div class="spos-preview-sum">
+					${row(__("Original subtotal"), S.money(s.gross_total, s.currency))}
+					${flt(s.item_discount_total) ? row(__("Item discounts"), "− " + S.money(s.item_discount_total, s.currency)) : ""}
+					${flt(s.bill_discount_amount) ? row(__("Bill discount share"), "− " + S.money(s.bill_discount_amount, s.currency)) : ""}
+					${row(__("Taxable amount"), S.money(s.net_total, s.currency))}
+					${gst}
+					${row(__("Total tax"), S.money(s.total_taxes, s.currency))}
+					${row(__("Invoice total"), S.money(s.rounded_total || s.grand_total, s.currency), "spos-strong")}
+				</div>`;
 				const needs_link = s.error && /not linked/i.test(s.error) && this.customer;
 				return `<div class="spos-preview-site ${s.error ? "has-error" : ""}">
 					<div class="spos-preview-head"><div>${S.site_badge(s.site_name, s.site_connection)} <b>${S.esc(s.company)}</b>
 						<span class="spos-muted">${s.remote_invoice && !s.error ? __("Draft {0}", [S.esc(s.remote_invoice)]) : ""}</span></div>${S.indicator(s.error ? "Failed" : s.status)}</div>
 					${s.error ? `<div class="spos-error-text">${S.esc(s.error)}</div>` : ""}
 					${needs_link ? `<button class="btn btn-xs btn-default spos-fix-link" data-site="${S.esc(s.site_connection)}" style="margin:6px 0">${__("Link customer on {0}", [S.esc(s.site_name)])}</button>` : ""}
-					<table class="spos-table"><thead><tr><th>${__("Item")}</th><th class="text-right">${__("Qty")}</th><th class="text-right">${__("Disc")}</th>
-						<th class="text-right">${__("Rate")}</th><th class="text-right">${__("Amount")}</th></tr></thead><tbody>${items}</tbody></table>
-					${s.error ? "" : `<div class="spos-preview-totals"><span>${__("Net")}: ${S.money(s.net_total, s.currency)}</span>${taxes}
-						<b>${__("Total")}: ${S.money(s.rounded_total || s.grand_total, s.currency)}</b></div>`}
+					${items}
+					${s.error ? "" : summary}
 				</div>`;
 			})
 			.join("");
 		const totals = Object.entries(preview.totals_by_currency || {}).map(([c, v]) => S.money(v, c)).join(" + ");
+		const disc = preview.discounts || {};
+		const disc_html = flt(disc.discount_total) ? `<div class="spos-preview-disc">
+			<span>${__("Original subtotal")}: ${S.money(disc.gross_total)}</span>
+			<span>${__("Item discounts")}: − ${S.money(disc.item_discount_total)}</span>
+			<span>${__("Bill discount")}${disc.bill_discount && disc.bill_discount.discount_type === "Percentage" ? ` (${S.esc(flt(disc.bill_discount.discount_value))}%)` : ""}: − ${S.money(disc.bill_discount_amount)}</span>
+			<b>${__("Total discount")}: − ${S.money(disc.discount_total)}</b></div>` : "";
 		d.fields_dict.body.$wrapper.html(`
 			${body}
-			<div class="spos-preview-grand">${preview.ready ? __("Amount payable") + ": " + totals : ""}</div>
+			${disc_html}
+			<div class="spos-preview-grand">${preview.ready ? __("Amount payable (sum of the invoices)") + ": " + totals : ""}</div>
 			<div class="spos-note">${preview.ready
 				? __("These figures were calculated by each business. Take the payment next: you see how it is shared before anything is submitted.")
 				: __("Some businesses could not prepare an invoice. Fix the problem shown and review again, or go back to the cart.")}</div>
@@ -933,6 +1092,7 @@ class SposTerminal {
 		localStorage.removeItem(this.storage_key());
 		this.lines = [];
 		this.txn = null;
+		this.bill_discount = null;
 		this.customer = null;
 		this.$body.find(".spos-cust-sites").empty();
 		this.render_cart();

@@ -13,7 +13,7 @@ from frappe import _
 from frappe.utils import flt
 
 from sanvidhi_pos.integrations.site_registry import site_names_map
-from sanvidhi_pos.services import balance_service, invoice_service, payment_service
+from sanvidhi_pos.services import balance_service, discount_service, invoice_service, payment_service
 
 BRAND = "Sanvidhi POS"
 TAGLINE = "One Checkout. Multiple Businesses. One Experience."
@@ -38,10 +38,17 @@ def get_receipt(txn) -> dict:
 				"item_name": r.item_name,
 				"qty": r.qty,
 				"uom": r.uom,
+				"price_list_rate": r.remote_price_list_rate,
+				"discount_type": r.discount_type,
+				"discount_value": r.discount_value,
 				"rate": r.remote_rate,
 				"amount": r.remote_amount,
 			} for r in rows],
+			"gross_total": b.gross_total,
+			"item_discount_total": b.item_discount_total,
+			"bill_discount_amount": b.bill_discount_amount,
 			"net_total": b.net_total,
+			**discount_service.tax_breakdown(frappe.parse_json(b.taxes_json or "[]")),
 			"taxes": frappe.parse_json(b.taxes_json or "[]"),
 			"total_taxes": b.total_taxes,
 			"grand_total": b.grand_total,
@@ -79,6 +86,7 @@ def get_receipt(txn) -> dict:
 		"businesses": businesses,
 		"pending": pending,
 		"totals_by_currency": totals,
+		"discount_total": flt(sum(abs(flt(b["item_discount_total"])) + abs(flt(b["bill_discount_amount"])) for b in businesses), 2),
 		"payments": [{k: t[k] for k in ("mode_of_payment", "amount", "reference_no")}
 			for t in payment_service.tenders_of([p for p in txn.payments if payment_service.is_received(p)])],
 		"collected": flt(sum(flt(p.amount) for p in txn.payments if payment_service.is_received(p)), 3),

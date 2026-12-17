@@ -254,7 +254,9 @@
 					<thead><tr><th>${__("Item")}</th><th class="text-right">${__("Qty")}</th><th class="text-right">${__("Rate")}</th><th class="text-right">${__("Amount")}</th></tr></thead>
 					<tbody>${(b.items || [])
 						.map(
-							(i) => `<tr><td>${esc(i.item_name || i.item_code)}<div class="spos-r-muted">${esc(i.item_code)}</div></td>
+							(i) => `<tr><td>${esc(i.item_name || i.item_code)}<div class="spos-r-muted">${esc(i.item_code)}${
+								i.price_list_rate != null && flt(i.price_list_rate) > flt(i.rate) ? " · " + __("Price {0}, discount {1}", [money(i.price_list_rate, b.currency),
+									i.discount_type === "Amount" ? money(i.discount_value, b.currency) : money(flt(i.price_list_rate) - flt(i.rate), b.currency) + "/" + __("unit")]) : ""}</div></td>
 							<td class="text-right">${esc(i.qty)} ${esc(i.uom || "")}</td>
 							<td class="text-right">${money(i.rate, b.currency)}</td>
 							<td class="text-right">${money(i.amount, b.currency)}</td></tr>`
@@ -262,6 +264,9 @@
 						.join("")}</tbody>
 				</table>
 				<div class="spos-r-totals">
+					${flt(b.item_discount_total) || flt(b.bill_discount_amount) ? `<div><span>${__("Original subtotal")}</span><span>${money(b.gross_total, b.currency)}</span></div>` : ""}
+					${flt(b.item_discount_total) ? `<div><span>${__("Item discounts")}</span><span>− ${money(Math.abs(flt(b.item_discount_total)), b.currency)}</span></div>` : ""}
+					${flt(b.bill_discount_amount) ? `<div><span>${__("Bill discount")}</span><span>− ${money(Math.abs(flt(b.bill_discount_amount)), b.currency)}</span></div>` : ""}
 					<div><span>${__("Net Total")}</span><span>${money(b.net_total, b.currency)}</span></div>
 					${(b.taxes || [])
 						.map((t) => `<div><span>${esc(t.description)}</span><span>${money(t.tax_amount, b.currency)}</span></div>`)
@@ -276,9 +281,10 @@
 		const pending = (r.pending || []).length
 			? `<div class="spos-r-pending"><b>${__("Not yet invoiced")}</b>: ${(r.pending || []).map((p) => esc(p.site_name)).join(", ")}</div>`
 			: "";
-		const totals = Object.entries(r.totals_by_currency || {})
-			.map(([cur, amt]) => `<div class="spos-r-grand"><span>${__("Amount Payable")} (${esc(cur)})</span><span>${money(amt, cur)}</span></div>`)
-			.join("");
+		const totals = (flt(r.discount_total) ? `<div><span>${__("You saved")}</span><span>${money(r.discount_total, Object.keys(r.totals_by_currency || {})[0])}</span></div>` : "")
+			+ Object.entries(r.totals_by_currency || {})
+				.map(([cur, amt]) => `<div class="spos-r-grand"><span>${__("Amount Payable")} (${esc(cur)})</span><span>${money(amt, cur)}</span></div>`)
+				.join("");
 		const one_currency = Object.keys(r.totals_by_currency || {}).length === 1 ? Object.keys(r.totals_by_currency)[0] : undefined;
 		const payments = (r.payments || []).length || flt(r.due)
 			? `<div class="spos-r-payments">${(r.payments || [])

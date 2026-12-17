@@ -25,7 +25,7 @@ Dependencies point downwards only: pages → `api` → `services` → `integrati
 ## Rules
 
 1. **Never read credentials outside `erpnext_site_client.py`.** Never return or log them.
-2. **Never send or trust prices, taxes or totals.** The browser sends item, qty, uom, discount %; business sites compute everything.
+2. **Never send or trust prices, taxes or totals.** The browser sends item, qty, uom and the discount the cashier chose; the server works out discount amounts and business sites compute everything else.
 3. **Every remote write carries the batch idempotency marker and is preceded by reconciliation.**
 4. **Every whitelisted function checks roles on the server** and, if it takes a transaction or profile, access to it.
 5. **Use `utils.audit.log_operation`** for each remote call and state change.

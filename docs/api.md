@@ -57,7 +57,7 @@ overlap or skip a row.
 
 | Endpoint | Method | Roles | Purpose |
 |---|---|---|---|
-| `save_cart(pos_profile, items, customer?, terminal?, transaction?)` | POST | SELL + profile | Create/update the Draft transaction. `items`: `[{site_connection, item_code, qty, uom?, discount_percentage?}]`. |
+| `save_cart(pos_profile, items, customer?, terminal?, transaction?, bill_discount?)` | POST | SELL + profile | Create/update the Draft transaction. `items`: `[{site_connection, item_code, qty, uom?, discount_type?, discount_value?, discount_reason?}]` (`discount_percentage` alone is still accepted). `bill_discount`: `{discount_type, discount_value, reason}`; `{}` removes it, omitted keeps it. Discount amounts are calculated by the server; see [discounts.md](discounts.md). |
 | `get_cart(transaction)` | GET | SELL + owner | The cart. |
 | `held_carts(pos_profile)` | GET | SELL + profile | The user's Draft carts. |
 | `discard_cart(transaction)` | POST | SELL + owner | Cancel a Draft. |

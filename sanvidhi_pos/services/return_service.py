@@ -9,6 +9,10 @@ confirm, submit, reconcile, retry) is the same machinery as a sale.
 
 Returnable quantity = sold quantity − quantity on every return that is not Cancelled or Failed,
 so the same line cannot be returned twice, even while an earlier return is still being processed.
+
+Discounts: the credit note copies the original invoice's rates, so item discounts and the tax treatment of the
+sale are kept; today's prices and taxes play no part. The bill discount is given back in proportion to the
+returned quantity (discount_service.return_shares).
 """
 
 import frappe
@@ -58,6 +62,11 @@ def returnable_lines(original: str) -> list[dict]:
 			"uom": row.uom,
 			"qty": row.qty,
 			"rate": row.remote_rate,
+			"price_list_rate": row.remote_price_list_rate,
+			"discount_type": row.discount_type,
+			"discount_value": row.discount_value,
+			"discount_percentage": row.discount_percentage,
+			"net_rate": flt(flt(row.remote_net_amount) / flt(row.qty), 2) if row.remote_net_amount and row.qty else row.remote_rate,
 			"returned_qty": already,
 			"returnable_qty": max(flt(row.qty) - already, 0) if invoiced else 0,
 			"remote_invoice": batch.remote_invoice if batch else None,
@@ -104,8 +113,12 @@ def create_return(original: str, lines: list[dict]) -> "frappe.model.document.Do
 			"qty": qty,
 			"uom": row.uom,
 			"conversion_factor": row.conversion_factor,
-			"estimated_rate": row.remote_rate,
+			# What one unit was finally sold for, after the item and the bill discount, before tax.
+			"estimated_rate": flt(flt(row.remote_net_amount) / flt(row.qty), 2) if row.remote_net_amount and row.qty else row.remote_rate,
+			"discount_type": row.discount_type,
+			"discount_value": row.discount_value,
 			"discount_percentage": row.discount_percentage,
+			"discount_amount": row.discount_amount,
 			"company": row.company,
 			"warehouse": row.warehouse,
 			"price_list": row.price_list,

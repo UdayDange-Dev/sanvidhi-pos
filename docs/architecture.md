@@ -93,7 +93,7 @@ Refinements to the originally proposed list:
    which invoice, and which are still outstanding.
 
 The POS never sends rates, taxes or totals to a business site, and never trusts them from the browser.
-The cashier's discount percentage is sent as an input to ERPNext, which applies it.
+Item discounts are sent as ERPNext's own item `discount_percentage` or per-unit `discount_amount`; the bill discount is shared between the businesses and set as each invoice's `discount_amount` on the Net Total. ERPNext applies them and calculates GST; the POS checks what was applied ([discounts.md](discounts.md)).
 
 ## 5. Idempotency and recovery
 

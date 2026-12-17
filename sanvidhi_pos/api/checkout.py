@@ -20,9 +20,12 @@ def _txn(name: str, write: bool):
 
 @frappe.whitelist(methods=["POST"])
 def save_cart(pos_profile: str, items=None, customer: str | None = None, terminal: str | None = None,
-	transaction: str | None = None) -> dict:
+	transaction: str | None = None, bill_discount=None) -> dict:
+	"""Discounts: per line `discount_type` (Percentage | Amount), `discount_value`, `discount_reason`; for the bill
+	`bill_discount` = {discount_type, discount_value, reason}. The server works out and checks every amount."""
 	require_roles(SELL_ROLES)
-	txn = cart_service.save_cart(pos_profile, parse_list(items), customer=customer, terminal=terminal, transaction=transaction)
+	txn = cart_service.save_cart(pos_profile, parse_list(items), customer=customer, terminal=terminal, transaction=transaction,
+		bill_discount=bill_discount)
 	return cart_service.cart_payload(txn)
 
 
