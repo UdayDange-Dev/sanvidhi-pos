@@ -17,7 +17,7 @@ from frappe import _
 from frappe.utils import flt, now_datetime
 
 from sanvidhi_pos.integrations.site_registry import get_connection, profile_sites
-from sanvidhi_pos.services import discount_service
+from sanvidhi_pos.services import discount_service, scheme_service
 from sanvidhi_pos.utils.exceptions import InvalidStateError, SanvidhiPOSError, SiteUnavailableError
 from sanvidhi_pos.utils.locks import guarded, transaction_guard
 from sanvidhi_pos.utils.idempotency import new_transaction_uuid
@@ -68,6 +68,8 @@ def _save_cart(pos_profile, items, customer, terminal, transaction, bill_discoun
 	txn.customer = customer or None
 	txn.posting_datetime = now_datetime()
 	txn.set("items", validated_lines(profile, items))
+	# A line the business's scheme applies to (as its site said for these very lines) takes no manual discount.
+	scheme_service.refuse_manual_discounts(txn)
 	if bill_discount is not None:
 		set_bill_discount(txn, bill_discount)
 	update_totals(txn, profile)

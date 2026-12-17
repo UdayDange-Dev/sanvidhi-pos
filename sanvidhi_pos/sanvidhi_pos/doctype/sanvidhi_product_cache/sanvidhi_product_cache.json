@@ -12,6 +12,7 @@
   "item_code",
   "item_name",
   "item_group",
+  "brand",
   "disabled",
   "cb_p",
   "stock_uom",
@@ -62,6 +63,12 @@
    "fieldtype": "Data",
    "in_standard_filter": 1,
    "label": "Item Group",
+   "read_only": 1
+  },
+  {
+   "fieldname": "brand",
+   "fieldtype": "Data",
+   "label": "Brand",
    "read_only": 1
   },
   {
@@ -177,7 +184,7 @@
  "index_web_pages_for_search": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-13 23:57:10.333282",
+ "modified": "2026-12-17 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi Product Cache",

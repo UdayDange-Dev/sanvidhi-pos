@@ -24,6 +24,8 @@
   "item_discount_total",
   "eligible_total",
   "bill_discount_amount",
+  "scheme_item_discount_total",
+  "scheme_discount_amount",
   "net_total",
   "total_taxes",
   "cb_tot",
@@ -32,6 +34,8 @@
   "outstanding_amount",
   "confirmed_grand_total",
   "taxes_json",
+  "sb_free",
+  "free_items",
   "sb_rel",
   "idempotency_key",
   "attempts",
@@ -162,6 +166,22 @@
    "options": "currency"
   },
   {
+   "fieldname": "scheme_item_discount_total",
+   "fieldtype": "Currency",
+   "label": "Item Scheme Discounts",
+   "read_only": 1,
+   "options": "currency",
+   "description": "What the business site's item-level pricing rules and schemes took off the price list rates."
+  },
+  {
+   "fieldname": "scheme_discount_amount",
+   "fieldtype": "Currency",
+   "label": "Bill Scheme Discount",
+   "read_only": 1,
+   "options": "currency",
+   "description": "Discount set by a transaction-level (whole-bill) pricing rule or scheme of the business site. Not a POS discount."
+  },
+  {
    "fieldname": "net_total",
    "fieldtype": "Currency",
    "label": "Net Total",
@@ -214,6 +234,19 @@
    "label": "Taxes",
    "options": "JSON",
    "read_only": 1
+  },
+  {
+   "fieldname": "sb_free",
+   "fieldtype": "Section Break",
+   "label": "Free Items",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "free_items",
+   "fieldtype": "Table",
+   "label": "Free Items",
+   "read_only": 1,
+   "options": "Sanvidhi Invoice Free Item"
   },
   {
    "fieldname": "sb_rel",
@@ -289,7 +322,7 @@
  "index_web_pages_for_search": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-17 14:00:00.000000",
+ "modified": "2026-12-17 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi Invoice Batch",

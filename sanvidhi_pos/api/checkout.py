@@ -6,7 +6,7 @@
 import frappe
 
 from sanvidhi_pos.api import parse_list, remote_errors
-from sanvidhi_pos.services import cart_service, checkout_service, payment_service
+from sanvidhi_pos.services import cart_service, checkout_service, payment_service, scheme_service
 from sanvidhi_pos.utils.permissions import SELL_ROLES, require_roles, require_transaction_access
 
 TXN = "Sanvidhi POS Transaction"
@@ -54,6 +54,15 @@ def prepare_checkout(transaction: str) -> dict:
 	require_roles(SELL_ROLES)
 	with remote_errors():
 		return checkout_service.prepare(transaction)
+
+
+@frappe.whitelist(methods=["GET"])
+def scheme_preview(transaction: str, refresh=0) -> dict:
+	"""Which of each business's promotional schemes apply to the cart, as each site's own pricing engine answers
+	(read-only; nothing is created on the sites). An estimate: the draft invoice at checkout decides."""
+	require_roles(SELL_ROLES)
+	with remote_errors():
+		return scheme_service.preview(_txn(transaction, write=False), refresh=frappe.utils.cint(refresh))
 
 
 @frappe.whitelist(methods=["GET"])

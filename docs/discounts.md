@@ -65,7 +65,10 @@ the sites store currency to two decimals. Nothing is adjusted silently. Before s
 again, together with the existing grand-total check.
 
 A business pricing rule on an item that also has a POS discount blocks that line, which avoids stacking two
-discounts. Lines without a POS discount keep the business's pricing rules as before.
+discounts. Lines without a POS discount keep the business's pricing rules as before. When the cart preview shows a
+scheme on a line, the manual discount is refused there in the first place. A manual bill discount is allowed together
+with item schemes, and refused for a business whose invoice has a bill-level scheme. See
+[promotional-schemes.md](promotional-schemes.md).
 
 ## Payments
 

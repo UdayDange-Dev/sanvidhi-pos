@@ -86,6 +86,7 @@ class SposReturns {
 		$c.html(`
 			<header><h5>${__("Return from {0}", [S.esc(sale)])}</h5><div class="spos-panel-tools"><a href="/desk/spos-transactions/${encodeURIComponent(sale)}">${__("Open sale")}</a></div></header>
 			<div class="spos-note">${__("Each line goes back only to the business that sold it, as a credit note against that business's original invoice.")}</div>
+			${lines.some((l) => l.is_free_item) ? `<div class="spos-note">${__("Free items from a business's scheme can be returned on their own. Paid items that earned free items can be returned only together with those free items, because ERPNext does not take a scheme back on a credit note.")}</div>` : ""}
 			${Object.entries(by_site).map(([site, rows]) => `
 				<div class="spos-preview-site">
 					<div class="spos-preview-head"><div>${S.site_badge(site, site)} ${__("Original invoice")}: <b>${S.esc(rows[0].remote_invoice || "—")}</b></div></div>
@@ -94,7 +95,8 @@ class SposReturns {
 							{ label: __("Rate"), cls: "text-right" }, { label: __("Return qty"), cls: "text-right spos-qty-input-cell", width: "150px" }],
 						min: 740,
 						rows: rows.map((l) => [
-							`${S.esc(l.item_name)}<div class="spos-muted">${S.esc(l.item_code)}</div>${l.invoiced ? "" : `<div class="spos-error-text">${__("Never invoiced on this business: cannot be returned.")}</div>`}`,
+							`${S.esc(l.item_name)}${l.is_free_item ? ` <span class="spos-free-chip">${__("Free")}</span>` : ""}<div class="spos-muted">${S.esc(l.item_code)}${
+								(l.scheme_titles || []).length ? " · " + __("Scheme: {0}", [l.scheme_titles.map((t) => S.esc(t)).join(", ")]) : ""}</div>${l.invoiced ? "" : `<div class="spos-error-text">${__("Never invoiced on this business: cannot be returned.")}</div>`}`,
 							`${S.esc(l.qty)} ${S.esc(l.uom)}`,
 							S.esc(l.returned_qty || 0),
 							S.money(l.rate),
@@ -119,7 +121,12 @@ class SposReturns {
 		});
 		if (invalid) return frappe.msgprint(__("A return quantity is more than what can still be returned."));
 		if (!lines.length) return frappe.msgprint(__("Enter a quantity for at least one item."));
-		const ret = await S.call("returns.create_return", { transaction: this.sale, lines: JSON.stringify(lines) }, { freeze: true });
+		let ret;
+		try {
+			ret = await S.call("returns.create_return", { transaction: this.sale, lines: JSON.stringify(lines) }, { freeze: true });
+		} catch (e) {
+			return; // the server's reason (quantities, a scheme's free items) is already shown
+		}
 		this.review(ret.name, true);
 	}
 

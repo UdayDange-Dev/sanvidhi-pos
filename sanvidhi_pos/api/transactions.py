@@ -7,7 +7,7 @@ import frappe
 from frappe import _
 
 from sanvidhi_pos.api import as_int, page_args, paged, remote_errors
-from sanvidhi_pos.services import checkout_service, payment_service, retry_service
+from sanvidhi_pos.services import checkout_service, invoice_service, payment_service, retry_service, scheme_service
 from sanvidhi_pos.services.receipt_service import get_receipt as _receipt
 from sanvidhi_pos.utils.permissions import (
 	AUDITOR,
@@ -110,6 +110,15 @@ def get_transaction(transaction: str) -> dict:
 		"can_manage": has_any_role(MANAGE_ROLES),
 	}
 	data["doc"]["payment_status"] = payment_service.status_label(txn.payment_status)
+	# Promotional schemes on each business's invoice, and its discounts by kind (scheme and manual kept apart).
+	data["schemes"], line_schemes = {}, {}
+	for b in invoice_service.batches_of(txn.name):
+		view = scheme_service.batch_view(b, invoice_service.site_items(txn, b.site_connection))
+		line_schemes.update(view["line_schemes"])
+		data["schemes"][b.site_connection] = {"free_items": view["free_items"], "bill_schemes": view["bill_schemes"],
+			**{k: b.get(k) for k in ("scheme_item_discount_total", "scheme_discount_amount", "item_discount_total", "bill_discount_amount")}}
+	for item in data["items"]:
+		item["schemes"] = line_schemes.get(item["name"]) or []
 	if has_any_role(MANAGE_ROLES | {AUDITOR}):
 		data["log"] = frappe.get_all("Sanvidhi Operation Log", filters={"transaction_ref": txn.name},
 			fields=["creation", "operation", "status", "site_connection", "http_status", "duration_ms", "message"],

@@ -29,7 +29,7 @@ from frappe.utils import add_to_date, flt, get_datetime, now_datetime
 from sanvidhi_pos.integrations.erpnext_site_client import SiteClient
 from sanvidhi_pos.integrations.site_registry import get_connection, site_names_map
 from sanvidhi_pos.integrations import remote_invoice_service as remote
-from sanvidhi_pos.services import balance_service, counter_service, discount_service, invoice_service, payment_service, posting_service
+from sanvidhi_pos.services import balance_service, counter_service, discount_service, invoice_service, payment_service, posting_service, scheme_service
 from sanvidhi_pos.services.customer_service import resolve_remote_customer
 from sanvidhi_pos.services.product_service import live_stock
 from sanvidhi_pos.utils.audit import log_operation
@@ -126,8 +126,11 @@ def _prepare_site(txn, site: str, rows: list, kind: str) -> None:
 		doc = invoice_service.create_draft_for_batch(client, conn, batch, txn)
 		summary = invoice_service.apply_remote_doc(batch, doc, txn)
 		if kind == "Sale":
-			# The bill discount is added once every site is priced; here the draft must carry none.
-			discount_service.verify_sale(conn.site_name, rows, summary["items"], summary["discount_amount"], 0)
+			# The cashier's bill discount is added once every site is priced; here the draft may carry only what a
+			# bill-level scheme of the business gave.
+			discount_service.verify_sale(conn.site_name, rows, summary["items"], summary["discount_amount"], 0,
+				scheme_bill=batch.scheme_discount_amount, site=conn.name)
+			scheme_service.check_warehouses(conn, summary)
 		else:
 			_verify_return_discount(conn, summary, invoice_service.return_bill_discount(txn, site))
 		batch.status = "Draft Created"
@@ -172,6 +175,20 @@ def _apply_bill_discount(txn, groups) -> None:
 	batches = [b for b in invoice_service.batches_of(txn.name) if b.site_connection in groups]
 	if len(batches) != len(groups) or any(b.status != "Draft Created" for b in batches):
 		return  # some site has no draft: the preview is not ready, and the next prepare starts again
+	# A business whose invoice carries a bill-level scheme cannot take a manual bill discount too: ERPNext puts the
+	# scheme's discount back over it. Nothing is removed for the cashier; they choose.
+	conflicts = []
+	for b in batches:
+		label = scheme_service.bill_scheme_label(b, invoice_service.site_items(txn, b.site_connection))
+		if label:
+			conflicts.append(b)
+			name = site_names_map([b.site_connection]).get(b.site_connection, b.site_connection)
+			_hold(b, "Scheme Conflict", _("{0} applies its bill-level scheme {1} to this invoice, and ERPNext would replace a manual bill discount with it. "
+				"Remove the bill discount to check out with the scheme, or move {0}'s items to a separate sale.").format(name, label))
+	if conflicts:
+		log_operation("Checkout Prepare", "Failed", transaction=txn.name,
+			message="Manual bill discount refused: bill-level scheme on " + ", ".join(b.site_connection for b in conflicts))
+		return
 	profile = frappe.get_cached_doc("Sanvidhi POS Profile", txn.pos_profile)
 	eligible = {b.site_connection: flt(b.eligible_total) for b in batches}
 	try:
@@ -191,8 +208,13 @@ def _apply_bill_discount(txn, groups) -> None:
 			client = SiteClient(conn, transaction=txn.name, batch=b.name)
 			doc = remote.set_bill_discount(client, b.remote_invoice, discount_service.bill_fields(portion))
 			summary = invoice_service.apply_remote_doc(b, doc, txn)
+			if scheme_service.bill_scheme_label(b, invoice_service.site_items(txn, b.site_connection)):
+				# A bill-level scheme appeared only once the discount was set: never let one silently replace the other.
+				raise SanvidhiPOSError(_("{0} applied a bill-level scheme when the bill discount was added; a manual bill discount cannot be combined with it. "
+					"Remove the bill discount to check out with the scheme.").format(conn.site_name))
 			discount_service.verify_sale(conn.site_name, invoice_service.site_items(txn, b.site_connection), summary["items"],
-				summary["discount_amount"], portion)
+				summary["discount_amount"], portion, site=conn.name)
+			scheme_service.check_warehouses(conn, summary)
 		except (RemoteSiteError, SanvidhiPOSError) as e:
 			_hold(b, getattr(e, "error_type", "Validation"), str(e))
 			log_operation("Checkout Prepare", "Failed", site=b.site_connection, transaction=txn.name, batch=b.name, message=str(e))
@@ -242,6 +264,7 @@ def build_preview(txn) -> dict:
 	sites = []
 	for b in batches:
 		rows = invoice_service.site_items(txn, b.site_connection)
+		schemes = scheme_service.batch_view(b, rows)
 		sites.append({
 			"batch": b.name,
 			"site_connection": b.site_connection,
@@ -253,8 +276,12 @@ def build_preview(txn) -> dict:
 			"currency": b.currency,
 			"gross_total": b.gross_total,
 			"item_discount_total": b.item_discount_total,
+			"scheme_item_discount_total": b.scheme_item_discount_total,
 			"eligible_total": b.eligible_total,
 			"bill_discount_amount": b.bill_discount_amount,
+			"scheme_discount_amount": b.scheme_discount_amount,
+			"bill_schemes": schemes["bill_schemes"],
+			"free_items": schemes["free_items"],
 			"net_total": b.net_total,
 			**discount_service.tax_breakdown(frappe.parse_json(b.taxes_json or "[]")),
 			"total_taxes": b.total_taxes,
@@ -265,7 +292,9 @@ def build_preview(txn) -> dict:
 			"items": [{"item_code": r.item_code, "item_name": r.item_name, "qty": r.qty, "uom": r.uom,
 				"discount_type": r.discount_type, "discount_value": r.discount_value, "discount_percentage": r.discount_percentage,
 				"price_list_rate": r.remote_price_list_rate, "rate": r.remote_rate, "amount": r.remote_amount,
-				"bill_discount": r.remote_bill_discount, "net_amount": r.remote_net_amount} for r in rows],
+				"bill_discount": r.remote_bill_discount, "net_amount": r.remote_net_amount,
+				"schemes": schemes["line_schemes"].get(r.name) or [],
+				"scheme_discount": schemes["line_scheme_discount"].get(r.name) or 0} for r in rows],
 		})
 	totals: dict[str, float] = {}
 	for s in sites:
@@ -289,6 +318,9 @@ def build_preview(txn) -> dict:
 			"item_discount_total": txn.item_discount_total,
 			"bill_discount_amount": txn.bill_discount_amount,
 			"discount_total": txn.discount_total,
+			"scheme_item_discount_total": flt(sum(flt(s["scheme_item_discount_total"]) for s in sites), 2),
+			"scheme_discount_amount": flt(sum(flt(s["scheme_discount_amount"]) for s in sites), 2),
+			"free_item_count": sum(len(s["free_items"]) for s in sites),
 		},
 		"totals_by_currency": totals,
 		"payments": payment_service.tenders_of(txn.payments),
