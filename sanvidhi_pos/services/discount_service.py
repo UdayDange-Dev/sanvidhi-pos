@@ -156,8 +156,15 @@ def _pricing_rules(item: dict) -> list:
 	return [r for r in (rules or []) if r]
 
 
-def verify_sale(site_name: str, rows: list, remote_items: list[dict], remote_bill: float, expected_bill) -> None:
-	"""Raise if the site did not apply exactly the discounts the POS asked for."""
+def verify_sale(site_name: str, rows: list, remote_items: list[dict], remote_bill: float, expected_bill,
+	scheme_bill=0, site: str | None = None) -> None:
+	"""Raise if the site did not apply exactly the discounts the POS asked for.
+
+	scheme_bill: the bill discount of a bill-level scheme ERPNext applied (never set by the POS); the invoice's bill
+	discount must be the cashier's share plus that.
+	"""
+	from sanvidhi_pos.services import scheme_service
+
 	by_name = {i.get("name"): i for i in remote_items}
 	problems = []
 	for row in rows:
@@ -166,7 +173,10 @@ def verify_sale(site_name: str, rows: list, remote_items: list[dict], remote_bil
 			problems.append(_("{0}: the line is missing from the site's invoice").format(row.item_code))
 			continue
 		if row.discount_type and _pricing_rules(item):
-			problems.append(_("{0}: the business applies its own pricing rule to this item; remove the POS discount on it").format(row.item_code))
+			names = _pricing_rules(item)
+			titles = scheme_service.rule_titles(site, names) if site else {}
+			problems.append(_("{0}: the business's pricing rule {1} applies to this item and replaces a manual discount; remove the POS discount on it to keep the scheme").format(
+				row.item_name or row.item_code, ", ".join(f"'{titles.get(n, n)}'" for n in names)))
 			continue
 		if row.discount_type == "Percentage" and abs(flt(item.get("discount_percentage")) - flt(row.discount_percentage)) > 0.0005:
 			problems.append(_("{0}: asked {1}%, site applied {2}%").format(row.item_code, flt(row.discount_percentage), flt(item.get("discount_percentage"))))
@@ -174,8 +184,12 @@ def verify_sale(site_name: str, rows: list, remote_items: list[dict], remote_bil
 			problems.append(_("{0}: asked {1} off each unit, site applied {2}").format(row.item_code, flt(row.discount_amount), flt(item.get("discount_amount"))))
 		if flt(item.get("rate")) < 0:
 			problems.append(_("{0}: the discount is more than the site's price {1}").format(row.item_code, flt(item.get("price_list_rate"))))
-	if abs(flt(remote_bill) - flt(expected_bill)) > TOLERANCE:
-		problems.append(_("bill discount: asked {0}, site applied {1}").format(flt(expected_bill), flt(remote_bill)))
+	if abs(flt(remote_bill) - flt(expected_bill) - flt(scheme_bill)) > TOLERANCE:
+		if flt(scheme_bill):
+			problems.append(_("bill discount: the bill-level scheme gave {0} when reviewed, the site now applies {1}").format(
+				flt(scheme_bill), flt(remote_bill) - flt(expected_bill)))
+		else:
+			problems.append(_("bill discount: asked {0}, site applied {1}").format(flt(expected_bill), flt(remote_bill)))
 	if problems:
 		raise SanvidhiPOSError(_("{0} calculated the discounts differently, so this checkout is blocked: {1}.").format(site_name, "; ".join(problems)))
 
@@ -255,7 +269,57 @@ def record(txn, batches) -> int:
 			discount_scope="Bill", discount_type=txn.bill_discount_type, discount_value=txn.bill_discount_value,
 			discount_percentage=float((amount * 100 / eligible).quantize(Decimal("0.001"))) if eligible else 0,
 			discount_amount=float(amount), original_value=float(eligible), discounted_value=float(eligible - amount), reason=txn.bill_discount_reason)
+	_record_schemes(txn, batches, add)
 	return count
+
+
+def _record_schemes(txn, batches, add) -> None:
+	"""Scheme rows: what each business's own pricing rules gave, as its invoice shows it. Titles come from the rules
+	already read for the cart (no call to the site here); an unknown title is left as the rule's name."""
+	from sanvidhi_pos.services import scheme_service
+
+	by_site = {b.site_connection: b for b in batches}
+
+	def scheme(site, names):
+		titles = scheme_service.rule_titles(site, names)
+		return {"pricing_rule": ", ".join(names)[:140],
+			"promotional_scheme": ", ".join(filter(None, (scheme_service.rule_scheme(site, n) for n in names)))[:140] or None,
+			"reason": ", ".join(titles.get(n, n) for n in names)}
+
+	for row in txn.items:
+		batch = by_site.get(row.site_connection)
+		names = scheme_service.rules_of(row.remote_pricing_rules)
+		if not batch or not names or row.discount_type:
+			continue
+		original = _money(flt(row.remote_price_list_rate) * flt(row.qty))
+		discounted = _money(row.remote_amount)
+		amount = original - discounted
+		if amount <= 0:
+			continue
+		add(site_connection=row.site_connection, invoice_batch=batch.name, remote_invoice=batch.remote_invoice, currency=batch.currency,
+			discount_scope="Scheme", item_code=row.item_code, qty=row.qty,
+			discount_percentage=float((amount * 100 / original).quantize(Decimal("0.001"))) if original else 0,
+			discount_amount=float(amount), original_value=float(original), discounted_value=float(discounted), **scheme(row.site_connection, names))
+	for batch in batches:
+		for free in batch.get("free_items") or []:
+			names = scheme_service.rules_of(free.pricing_rule)
+			values = scheme(batch.site_connection, names)
+			# The value of free goods is the business's: recorded as invoiced (normally nil), never estimated here.
+			add(site_connection=batch.site_connection, invoice_batch=batch.name, remote_invoice=batch.remote_invoice, currency=batch.currency,
+				discount_scope="Scheme", item_code=free.item_code, qty=free.qty, discount_amount=0,
+				original_value=float(_money(free.amount)), discounted_value=float(_money(free.amount)), **values)
+		if flt(batch.scheme_discount_amount):
+			names = scheme_service.bill_scheme_rules(batch, _site_rows(txn, batch))
+			eligible = _money(batch.eligible_total)
+			amount = _money(batch.scheme_discount_amount)
+			add(site_connection=batch.site_connection, invoice_batch=batch.name, remote_invoice=batch.remote_invoice, currency=batch.currency,
+				discount_scope="Scheme", discount_percentage=float((amount * 100 / eligible).quantize(Decimal("0.001"))) if eligible else 0,
+				discount_amount=float(amount), original_value=float(eligible), discounted_value=float(eligible - amount),
+				**scheme(batch.site_connection, names))
+
+
+def _site_rows(txn, batch) -> list:
+	return [r for r in txn.items if r.site_connection == batch.site_connection]
 
 
 # ------------------------------------------------------------------------- display

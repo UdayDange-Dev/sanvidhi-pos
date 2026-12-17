@@ -142,6 +142,13 @@ def summarize(doc: dict) -> dict:
 		"rounded_total": doc.get("rounded_total"),
 		"outstanding_amount": doc.get("outstanding_amount"),
 		"is_return": doc.get("is_return"),
+		"set_warehouse": doc.get("set_warehouse"),
+		# Pricing rules ERPNext applied (Pricing Rule Detail). Rows without an item are bill-level (Transaction) rules.
+		"pricing_rules": [
+			{"pricing_rule": r.get("pricing_rule"), "item_code": r.get("item_code"), "child_docname": r.get("child_docname"),
+				"rule_applied": r.get("rule_applied")}
+			for r in (doc.get("pricing_rules") or [])
+		],
 		"taxes": [
 			{
 				"description": t.get("description"),
@@ -169,6 +176,9 @@ def summarize(doc: dict) -> dict:
 				"net_amount": i.get("net_amount"),
 				"distributed_discount_amount": i.get("distributed_discount_amount"),
 				"pricing_rules": i.get("pricing_rules"),
+				"is_free_item": int(i.get("is_free_item") or 0),
+				"warehouse": i.get("warehouse"),
+				"conversion_factor": i.get("conversion_factor"),
 				"sales_invoice_item": i.get("sales_invoice_item"),
 			}
 			for i in sorted(doc.get("items") or [], key=lambda r: r.get("idx") or 0)

@@ -22,7 +22,7 @@ from sanvidhi_pos.utils.exceptions import RemoteSiteError
 from sanvidhi_pos.utils.validators import clean_text
 
 CACHE = "Sanvidhi Product Cache"
-ITEM_FIELDS = ["name", "item_name", "item_group", "stock_uom", "description", "image", "is_stock_item"]
+ITEM_FIELDS = ["name", "item_name", "item_group", "brand", "stock_uom", "description", "image", "is_stock_item"]
 PRICE_FIELDS = ["item_code", "price_list_rate", "currency", "uom", "valid_from", "valid_upto"]
 
 
@@ -140,6 +140,7 @@ def _cache_values(conn, item, price_rows, stock_qty, barcodes, uoms, fetched_at)
 	return {
 		"item_name": item.get("item_name") or item["name"],
 		"item_group": item.get("item_group"),
+		"brand": item.get("brand"),
 		"stock_uom": item.get("stock_uom"),
 		"description": frappe.utils.strip_html(item.get("description") or "")[:2000],
 		"image_url": _image_url(conn, item.get("image")),
@@ -226,7 +227,7 @@ def search_products(sites: list[str], query: str | None = None, site: str | None
 		CACHE,
 		filters=filters,
 		or_filters=or_filters,
-		fields=["name", "site_connection", "item_code", "item_name", "item_group", "stock_uom", "selling_rate", "has_price",
+		fields=["name", "site_connection", "item_code", "item_name", "item_group", "brand", "stock_uom", "selling_rate", "has_price",
 			"currency", "stock_qty", "warehouse", "image_url", "barcodes", "is_stock_item", "uoms_json", "fetched_at", "description"],
 		order_by="item_name asc",
 		limit_start=start,
@@ -234,13 +235,18 @@ def search_products(sites: list[str], query: str | None = None, site: str | None
 	)
 	from sanvidhi_pos.integrations.site_registry import site_names_map
 
+	has_more = len(rows) > page_length
 	names = site_names_map({r.site_connection for r in rows})
 	for r in rows:
 		r["site_name"] = names.get(r.site_connection, r.site_connection)
 		r["uoms"] = json.loads(r.pop("uoms_json") or "[]")
 		r["barcodes"] = [b for b in (r.barcodes or "").split("\n") if b]
 		r["description"] = (r.description or "")[:300]
-	return {"items": rows[:page_length], "has_more": len(rows) > page_length}
+	rows = rows[:page_length]
+	from sanvidhi_pos.services.scheme_service import offers_for_products
+
+	offers_for_products(rows)  # read-only; the site decides at checkout
+	return {"items": rows, "has_more": has_more}
 
 
 def find_by_barcode(sites: list[str], barcode: str) -> list[dict]:

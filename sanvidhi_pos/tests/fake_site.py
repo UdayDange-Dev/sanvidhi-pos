@@ -150,7 +150,19 @@ class FakeSite:
 				("Cash - AST", "Cash"), ("UPI Clearing - AST", "Bank"), ("HDFC - AST", "Bank"), ("USD Bank - AST", "Bank", {"account_currency": "USD"}),
 				("Bank Accounts - AST", "Bank", {"is_group": 1}), ("Old Bank - AST", "Bank", {"disabled": 1}),
 				("Bank - OTHER", "Bank", {"company": "Other Company"}), ("Sales - AST", "Income Account"))],
+			# Promotional schemes (see the pricing rule section below)
+			"Pricing Rule": [],
+			"Pricing Rule Item Code": [],
+			"Pricing Rule Item Group": [],
+			"Pricing Rule Brand": [],
+			"Item Group": [{"name": "All Item Groups", "parent_item_group": None}, {"name": "Products", "parent_item_group": "All Item Groups"}],
 		}
+		# The warehouse ERPNext gives a free row when the invoice names none (the item's default), and an override that
+		# puts free rows elsewhere whatever the invoice says, to test that the POS notices.
+		self.item_default_warehouse = "Stores - DEFAULT"
+		self.free_row_warehouse: str | None = None
+		self.stock_moves: list[tuple[str, str, float]] = []  # (item, warehouse, signed stock qty), as the stock ledger
+		self.pricing_api_calls: list[dict] = []
 
 	def _account(self, name: str, account_type: str, extra: dict | None = None) -> dict:
 		return {"name": name, "account_type": account_type, "company": self.company, "is_group": 0, "disabled": 0,
@@ -159,10 +171,13 @@ class FakeSite:
 	# ------------------------------------------------------------------ test data helpers
 
 	def add_item(self, code: str, rate: float | None, stock: float = 0, *, name: str | None = None, group: str = "Products",
-		uom: str = "Nos", barcode: str | None = None, is_stock_item: int = 1, extra_uoms: dict | None = None, disabled: int = 0):
+		uom: str = "Nos", barcode: str | None = None, is_stock_item: int = 1, extra_uoms: dict | None = None, disabled: int = 0,
+		brand: str | None = None):
 		self.tables["Item"].append({"name": code, "item_name": name or code.title(), "item_group": group, "stock_uom": uom,
 			"description": f"<p>{name or code}</p>", "image": f"/files/{code}.png", "is_stock_item": is_stock_item,
-			"disabled": disabled, "is_sales_item": 1, "has_variants": 0})
+			"disabled": disabled, "is_sales_item": 1, "has_variants": 0, "brand": brand})
+		if not any(g["name"] == group for g in self.tables["Item Group"]):
+			self.tables["Item Group"].append({"name": group, "parent_item_group": "All Item Groups"})
 		if rate is not None:
 			self.set_price(code, rate)
 		self.tables["Bin"].append({"item_code": code, "warehouse": self.warehouse, "actual_qty": float(stock)})
@@ -176,13 +191,38 @@ class FakeSite:
 		self.tables["Item Price"].append({"item_code": code, "price_list": self.price_list, "selling": 1, "customer": None,
 			"price_list_rate": float(rate), "currency": self.currency, "uom": None, "valid_from": None, "valid_upto": None})
 
-	def set_stock(self, code: str, qty: float):
+	def set_stock(self, code: str, qty: float, warehouse: str | None = None):
+		warehouse = warehouse or self.warehouse
 		for b in self.tables["Bin"]:
-			if b["item_code"] == code:
+			if b["item_code"] == code and b["warehouse"] == warehouse:
 				b["actual_qty"] = float(qty)
+				return
+		self.tables["Bin"].append({"item_code": code, "warehouse": warehouse, "actual_qty": float(qty)})
 
-	def stock(self, code: str) -> float:
-		return next((b["actual_qty"] for b in self.tables["Bin"] if b["item_code"] == code), 0.0)
+	def stock(self, code: str, warehouse: str | None = None) -> float:
+		warehouse = warehouse or self.warehouse
+		return next((b["actual_qty"] for b in self.tables["Bin"] if b["item_code"] == code and b["warehouse"] == warehouse), 0.0)
+
+	def add_rule(self, name: str, *, items=(), groups=(), brands=(), **fields) -> dict:
+		"""A Pricing Rule as a Promotional Scheme generates it. items/groups/brands: codes, or (code, uom) pairs."""
+		apply_on = fields.pop("apply_on", None) or ("Item Code" if items else "Item Group" if groups else "Brand" if brands else "Transaction")
+		rule = {"name": name, "title": fields.pop("title", name), "apply_on": apply_on, "selling": 1, "disable": 0,
+			"price_or_product_discount": "Price", "rate_or_discount": "Discount Percentage", "priority": None, "company": self.company,
+			"min_qty": 0, "max_qty": 0, "min_amt": 0, "max_amt": 0, "discount_percentage": 0, "discount_amount": 0, "rate": 0,
+			"same_item": 0, "free_item": None, "free_qty": 0, "free_item_rate": 0, "is_recursive": 0, "recurse_for": 0,
+			"round_free_qty": 0, "apply_recursion_over": 0, "valid_from": None, "valid_upto": None, "warehouse": None,
+			"applicable_for": None, "customer": None, "apply_discount_on": "Net Total", "coupon_code_based": 0, "mixed_conditions": 0,
+			"apply_rule_on_other": None, "for_price_list": None, "promotional_scheme": None, "rule_description": None, **fields}
+		self.tables["Pricing Rule"].append(rule)
+		for table, field, values in (("Pricing Rule Item Code", "item_code", items), ("Pricing Rule Item Group", "item_group", groups),
+				("Pricing Rule Brand", "brand", brands)):
+			for v in values:
+				code, uom = (v if isinstance(v, (tuple, list)) else (v, None))
+				self.tables[table].append({"parent": name, "parenttype": "Pricing Rule", field: code, "uom": uom})
+		return rule
+
+	def add_group(self, name: str, parent: str = "All Item Groups"):
+		self.tables["Item Group"].append({"name": name, "parent_item_group": parent})
 
 	def add_customer(self, name: str, customer_name: str | None = None, **extra):
 		self.tables["Customer"].append({"name": name, "customer_name": customer_name or name, "disabled": 0,
@@ -303,7 +343,150 @@ class FakeSite:
 			return self._set_value(body)
 		if name == "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return":
 			return self._make_sales_return(body["source_name"])
+		if name == "erpnext.accounts.doctype.pricing_rule.pricing_rule.apply_pricing_rule":
+			return self._apply_pricing_rule_api(body)
 		raise RemoteError(404, f"Method {name} not found", "frappe.exceptions.DoesNotExistError")
+
+	# ------------------------------------------------------------------ pricing rules (promotional schemes)
+	# As ERPNext v16.63 behaves (checked against a real bench, see docs/promotional-schemes.md):
+	# - item rules are looked for by Item Code, then Item Group (with its parents), then Brand; the first kind that has
+	#   any candidate is used, before quantities are compared;
+	# - among the qualifying rules the highest priority wins; two equal ones raise MultiplePricingRuleConflict;
+	# - an applied item rule replaces a manual discount on the row; a product rule adds a separate free row;
+	# - a Transaction rule looks at the whole invoice and sets its bill discount (or adds a free row).
+
+	def _ancestors(self, group):
+		parents = {g["name"]: g.get("parent_item_group") for g in self.tables["Item Group"]}
+		out = []
+		while group and group not in out:
+			out.append(group)
+			group = parents.get(group)
+		return out
+
+	def _rule_children(self, rule, table, field):
+		return [(c[field], c.get("uom")) for c in self.tables[table] if c["parent"] == rule["name"]]
+
+	def _rule_valid(self, rule, customer, warehouse) -> bool:
+		if rule.get("disable") or not rule.get("selling"):
+			return False
+		if rule.get("company") and rule["company"] != self.company:
+			return False
+		if rule.get("valid_from") and rule["valid_from"] > self.today or rule.get("valid_upto") and rule["valid_upto"] < self.today:
+			return False
+		if rule.get("warehouse") and rule["warehouse"] != warehouse:
+			return False
+		if rule.get("applicable_for") == "Customer" and rule.get("customer") != customer:
+			return False
+		return True
+
+	def _pick(self, rules: list[dict]) -> dict | None:
+		if not rules:
+			return None
+		top = max(int(r.get("priority") or 0) for r in rules)
+		best = [r for r in rules if int(r.get("priority") or 0) == top]
+		if len(best) > 1:
+			raise RemoteError(417, "Multiple Price Rules exists with same criteria, please resolve conflict by assigning priority. "
+				f"Price Rules: {', '.join(r['name'] for r in best)}", "erpnext.accounts.doctype.pricing_rule.utils.MultiplePricingRuleConflict")
+		return best[0]
+
+	def _item_rule(self, item: dict, uom: str | None, stock_qty: float, customer, warehouse) -> dict | None:
+		groups = set(self._ancestors(item.get("item_group")))
+		for apply_on, table, field, match in (("Item Code", "Pricing Rule Item Code", "item_code", lambda v: v == item["name"]),
+				("Item Group", "Pricing Rule Item Group", "item_group", lambda v: v in groups),
+				("Brand", "Pricing Rule Brand", "brand", lambda v: bool(item.get("brand")) and v == item.get("brand"))):
+			found = [r for r in self.tables["Pricing Rule"] if r["apply_on"] == apply_on and self._rule_valid(r, customer, warehouse)
+				and any(match(v) and (not u or u == uom) for v, u in self._rule_children(r, table, field))]
+			if found:
+				return self._pick([r for r in found if stock_qty >= float(r.get("min_qty") or 0)
+					and (not r.get("max_qty") or stock_qty <= float(r["max_qty"]))])
+		return None
+
+	def _free_qty(self, rule: dict, stock_qty: float) -> float:
+		qty = float(rule.get("free_qty") or 0) or 1.0
+		if rule.get("is_recursive"):
+			step = float(rule.get("recurse_for") or 0) or 1.0
+			ratio = (stock_qty - float(rule.get("apply_recursion_over") or 0)) / step
+			qty = qty * (int(ratio) if rule.get("round_free_qty") else ratio)
+		return round(qty, 6)
+
+	def _free_row(self, rule: dict, paid_code: str, qty: float, doc_warehouse) -> dict | None:
+		if qty <= 0:
+			return None
+		code = paid_code if rule.get("same_item") or not rule.get("free_item") else rule["free_item"]
+		item = next(i for i in self.tables["Item"] if i["name"] == code)
+		rate = float(rule.get("free_item_rate") or 0)
+		return {"item_code": code, "item_name": item["item_name"], "qty": qty, "uom": item["stock_uom"], "conversion_factor": 1.0,
+			"is_free_item": 1, "rate": rate, "price_list_rate": rate, "discount_percentage": 0, "discount_amount": 0,
+			"pricing_rules": rule["name"], "warehouse": self.free_row_warehouse or doc_warehouse or self.item_default_warehouse}
+
+	def _transaction_rule(self, customer, paid: list[dict], warehouse) -> dict | None:
+		qty = sum(abs(float(i["qty"])) * float(i.get("conversion_factor") or 1) for i in paid)
+		amount = sum(float(i["rate"]) * float(i["qty"]) for i in paid)
+		return self._pick([r for r in self.tables["Pricing Rule"] if r["apply_on"] == "Transaction" and self._rule_valid(r, customer, warehouse)
+			and qty >= float(r.get("min_qty") or 0) and amount >= float(r.get("min_amt") or 0)])
+
+	def _apply_transaction_rule(self, row: dict) -> None:
+		"""At validate: a Transaction rule sets the bill discount (over any manual one) or adds its free row."""
+		if row.get("is_return") or row.get("ignore_pricing_rule"):
+			return
+		paid = [i for i in row["items"] if not i.get("is_free_item")]
+		rule = self._transaction_rule(row.get("customer"), paid, row.get("set_warehouse"))
+		row["pricing_rules"] = [p for p in row.get("pricing_rules") or [] if p.get("item_code")]
+		row["items"] = [i for i in row["items"] if not (i.get("is_free_item") and i.get("_transaction"))]
+		if not rule:
+			return
+		row["pricing_rules"].append({"pricing_rule": rule["name"], "item_code": None, "child_docname": None, "rule_applied": 1})
+		if rule["price_or_product_discount"] == "Product":
+			free = self._free_row(rule, None, float(rule.get("free_qty") or 1), row.get("set_warehouse"))
+			free["_transaction"] = 1
+			self._add_rows(row, [free])
+			return
+		total = round(sum(float(i["rate"]) * float(i["qty"]) for i in row["items"]), 2)
+		row["apply_discount_on"] = rule.get("apply_discount_on") or "Net Total"
+		row["additional_discount_percentage"] = 0
+		if rule["rate_or_discount"] == "Discount Percentage":
+			row["discount_amount"] = round(total * float(rule["discount_percentage"]) / 100, 2)
+		else:
+			row["discount_amount"] = float(rule.get("discount_amount") or 0)
+
+	def _add_rows(self, row: dict, rows: list[dict]) -> None:
+		for extra in rows:
+			idx = len(row["items"]) + 1
+			row["items"].append({**extra, "name": f"{row['name']}-row{idx}", "idx": idx})
+
+	def _apply_pricing_rule_api(self, body: dict) -> list[dict]:
+		"""ERPNext's read-only apply_pricing_rule: what each row would get. Nothing is saved."""
+		if "Sales Invoice" in self.denied_doctypes or "Customer" in self.denied_doctypes:
+			raise RemoteError(403, "Insufficient Permission for Sales Invoice", "frappe.exceptions.PermissionError")
+		args = json.loads(body["args"]) if isinstance(body.get("args"), str) else body.get("args") or {}
+		doc = json.loads(body["doc"]) if isinstance(body.get("doc"), str) else body.get("doc")
+		self.pricing_api_calls.append({"args": args, "doc": doc})
+		out = []
+		for line in args.get("items") or []:
+			item = next((i for i in self.tables["Item"] if i["name"] == line["item_code"]), None)
+			if not item:
+				raise RemoteError(417, f"Item {line['item_code']} not found")
+			stock_qty = float(line.get("stock_qty") or line.get("qty") or 0)
+			rule = self._item_rule(item, line.get("uom"), stock_qty, args.get("customer"), line.get("warehouse"))
+			if not rule:
+				out.append({"pricing_rules": "", "has_pricing_rule": 0, "free_item_data": []})
+				continue
+			if rule.get("is_recursive") and not doc:
+				raise RemoteError(500, "'NoneType' object has no attribute 'items'", "AttributeError")
+			answer = {"pricing_rules": json.dumps([rule["name"]]), "has_pricing_rule": 1,
+				"price_or_product_discount": rule["price_or_product_discount"], "free_item_data": []}
+			if rule["price_or_product_discount"] == "Product":
+				free = self._free_row(rule, item["name"], self._free_qty(rule, stock_qty), line.get("warehouse"))
+				if free:
+					answer["free_item_data"] = [{k: free[k] for k in ("item_code", "item_name", "qty", "uom", "conversion_factor", "rate", "is_free_item", "pricing_rules")}]
+			elif rule["rate_or_discount"] == "Discount Percentage":
+				answer["discount_percentage"] = float(rule["discount_percentage"])
+			elif rule["rate_or_discount"] == "Discount Amount":
+				answer["discount_amount"] = float(rule["discount_amount"])
+			else:
+				answer["price_list_rate"] = float(rule["rate"])
+			out.append(answer)
+		return out
 
 	def _check_read(self, doctype):
 		if doctype in self.denied_doctypes:
@@ -401,32 +584,55 @@ class FakeSite:
 		self.invoice_seq += 1
 		prefix = "ACC-SINV-RET" if doc.get("is_return") else "ACC-SINV"
 		name = f"{prefix}-{self.invoice_seq:05d}"
-		items = []
+		items, free_rows, detail = [], [], []
+		use_rules = not doc.get("is_return") and not doc.get("ignore_pricing_rule")
 		for idx, line in enumerate(doc.get("items") or [], start=1):
 			item = next((i for i in self.tables["Item"] if i["name"] == line["item_code"] and not i["disabled"]), None)
 			if not item:
 				raise RemoteError(417, f"Item {line['item_code']} not found")
 			extra = {}
+			factor = self._factor(item, line.get("uom"))
+			warehouse = line.get("warehouse") or doc.get("set_warehouse") or self.item_default_warehouse
 			if doc.get("is_return"):
 				rate = float(line["rate"]) if "rate" in line else 0.0
 			else:
 				price = next((p for p in self.tables["Item Price"] if p["item_code"] == line["item_code"]), None)
 				if not price:
 					raise RemoteError(417, f"Item Price not found for {line['item_code']}")
-				plr = round(price["price_list_rate"] * self._factor(item, line.get("uom")), 2)
+				plr = round(price["price_list_rate"] * factor, 2)
+				rule = self._item_rule(item, line.get("uom"), float(line["qty"]) * factor, doc.get("customer"), warehouse) if use_rules else None
 				pct = line.get("discount_percentage")
-				if pct is None and line.get("discount_amount") is None and line["item_code"] in self.pricing_rules:
-					pct = self.pricing_rules[line["item_code"]]
+				per_unit = None
+				rules_text = ""
+				if rule:
+					rules_text = json.dumps([rule["name"]])
+					detail.append({"pricing_rule": rule["name"], "item_code": item["name"], "child_docname": f"{name}-row{idx}", "rule_applied": 1})
+					if rule["price_or_product_discount"] == "Product":
+						free_rows.append(self._free_row(rule, item["name"], self._free_qty(rule, float(line["qty"]) * factor), doc.get("set_warehouse")))
+					elif rule["rate_or_discount"] == "Discount Percentage":  # replaces whatever the POS asked for
+						pct, per_unit = float(rule["discount_percentage"]), None
+					elif rule["rate_or_discount"] == "Discount Amount":
+						pct, per_unit = 0.0, float(rule["discount_amount"]) * factor
+					else:
+						plr, pct, per_unit = round(float(rule["rate"]) * factor, 2), 0.0, 0.0
+				elif line["item_code"] in self.pricing_rules:
+					# The older, simpler stand-in some tests use: marked as ruled, applied only without a POS discount.
+					rules_text = '["PRLE-0001"]'
+					if pct is None and line.get("discount_amount") is None:
+						pct = self.pricing_rules[line["item_code"]]
 				pct = float(pct or 0)
-				per_unit = round(plr * pct / 100, 2) if pct else float(line.get("discount_amount") or 0)
+				if per_unit is None:
+					per_unit = round(plr * pct / 100, 2) if pct else float(line.get("discount_amount") or 0)
 				rate = round(plr - per_unit, 2)
-				extra = {"price_list_rate": plr, "discount_percentage": pct, "discount_amount": per_unit,
-					"pricing_rules": '["PRLE-0001"]' if line["item_code"] in self.pricing_rules else ""}
-			qty = float(line["qty"])
+				extra = {"price_list_rate": plr, "discount_percentage": pct, "discount_amount": per_unit, "pricing_rules": rules_text}
 			items.append({**line, **extra, "name": f"{name}-row{idx}", "idx": idx, "item_name": item["item_name"], "rate": rate,
-				"conversion_factor": self._factor(item, line.get("uom"))})
+				"warehouse": warehouse, "conversion_factor": factor})
 		row = {"is_return": 0, **doc, "name": name, "docstatus": 0, "currency": self.currency, "items": items, "party_account_currency": self.currency,
 			"debit_to": "Debtors - AST", "posting_date": self.today}
+		if not doc.get("is_return"):
+			row["pricing_rules"] = detail
+		self._add_rows(row, [f for f in free_rows if f])
+		self._apply_transaction_rule(row)
 		self._calculate(row)
 		self.tables["Sales Invoice"].append(row)
 		return row
@@ -448,8 +654,9 @@ class FakeSite:
 			if (total >= 0 and discount > total) or (total < 0 and discount < total):
 				raise RemoteError(417, f"Additional Discount Amount ({discount}) cannot exceed the total before such discount ({total})")
 			given = 0.0
+			last = max((n for n, i in enumerate(items) if i["amount"]), default=len(items) - 1)
 			for n, i in enumerate(items):
-				part = round(discount - given, 2) if n == len(items) - 1 else round(discount * i["amount"] / total, 2)
+				part = round(discount - given, 2) if n == last else round(discount * i["amount"] / total, 2) if n < last else 0.0
 				given = round(given + part, 2)
 				i["distributed_discount_amount"] = part
 				i["net_amount"] = round(i["amount"] - part, 2)
@@ -482,6 +689,7 @@ class FakeSite:
 		if isinstance(values, str):
 			values = json.loads(values)
 		row.update(values)
+		self._apply_transaction_rule(row)  # ERPNext re-validates: a bill-level scheme puts its own discount back
 		self._calculate(row)
 		return copy.deepcopy(row)
 
@@ -509,13 +717,17 @@ class FakeSite:
 			sign = 1 if row.get("is_return") else -1
 			stock_codes = {i["name"] for i in self.tables["Item"] if i.get("is_stock_item")}
 			stock_lines = [line for line in row["items"] if line["item_code"] in stock_codes]
+			needed: dict[tuple, float] = {}
 			for line in stock_lines:
-				qty = abs(float(line["qty"])) * float(line.get("conversion_factor") or 1)
-				if sign < 0 and self.stock(line["item_code"]) < qty:
-					raise RemoteError(417, f"Insufficient stock for {line['item_code']}", "erpnext.stock.stock_ledger.NegativeStockError")
-			for line in stock_lines:
-				qty = abs(float(line["qty"])) * float(line.get("conversion_factor") or 1)
-				self.set_stock(line["item_code"], self.stock(line["item_code"]) + sign * qty)
+				key = (line["item_code"], line.get("warehouse") or self.warehouse)
+				needed[key] = needed.get(key, 0) + abs(float(line["qty"])) * float(line.get("conversion_factor") or 1)
+			for (code, warehouse), qty in needed.items():
+				if sign < 0 and self.stock(code, warehouse) < qty - 1e-9:
+					raise RemoteError(417, f"{qty} units of {code} needed in Warehouse {warehouse}",
+						"erpnext.stock.stock_ledger.NegativeStockError")
+			for (code, warehouse), qty in needed.items():
+				self.set_stock(code, self.stock(code, warehouse) + sign * qty, warehouse)
+				self.stock_moves.append((code, warehouse, sign * qty))
 		row["docstatus"] = 1
 		if row.get("is_return") and row.get("update_outstanding_for_self", 1) == 0:
 			original = self._find_invoice(row["return_against"])
@@ -536,11 +748,12 @@ class FakeSite:
 		if src["docstatus"] != 1:
 			raise RemoteError(417, "Only a submitted invoice can be returned")
 		ret = {k: copy.deepcopy(v) for k, v in src.items() if k not in ("name", "docstatus", "items", "taxes")}
-		ret.update({"doctype": "Sales Invoice", "is_return": 1, "return_against": source_name, "docstatus": 0})
+		ret.update({"doctype": "Sales Invoice", "is_return": 1, "return_against": source_name, "docstatus": 0, "ignore_pricing_rule": 1})
 		ret["items"] = [{"item_code": i["item_code"], "qty": -abs(i["qty"]), "stock_qty": -abs(i["qty"]), "uom": i.get("uom"),
 			"warehouse": i.get("warehouse"), "rate": i["rate"], "price_list_rate": i.get("price_list_rate"),
 			"discount_percentage": i.get("discount_percentage"), "discount_amount": i.get("discount_amount"),
-			"sales_invoice_item": i["name"]} for i in src["items"]]
+			"is_free_item": i.get("is_free_item") or 0, "pricing_rules": i.get("pricing_rules") or "",
+			"conversion_factor": i.get("conversion_factor"), "sales_invoice_item": i["name"]} for i in src["items"]]
 		# As ERPNext v16 does: the whole bill discount is copied, even onto a partial return.
 		ret["discount_amount"] = -float(src.get("discount_amount") or 0)
 		return ret

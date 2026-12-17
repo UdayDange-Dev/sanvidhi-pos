@@ -114,6 +114,15 @@ def _run_checks(conn, client: SiteClient, report: _Report, details: dict) -> Non
 			missing.append(doctype)
 	report.add("read_permissions", _("Read permissions"), not missing,
 		_("Missing read access to: {0}").format(", ".join(missing)) if missing else ", ".join(READ_CHECKS))
+	# Promotional schemes: read-only access to Pricing Rule lets the POS show offers before checkout. Without it the
+	# site still applies its schemes to every invoice; only the offer indicators are unavailable. Never a failure.
+	try:
+		client.get_list("Pricing Rule", fields=["name"], limit=1)
+		report.add("scheme_permissions", _("Promotional schemes"), True, _("Can read Pricing Rules: offers can be shown before checkout"))
+	except RemoteSiteError:
+		report.add("scheme_permissions", _("Promotional schemes"), True,
+			_("No read access to Pricing Rule. Give the integration user read-only access (no write) to show offers in the POS. "
+				"Checkout still applies the site's schemes."), warning=True)
 
 	# Create/submit permission on Sales Invoice can only be asked about an existing document.
 	sample = client.get_list("Sales Invoice", fields=["name"], filters={"company": conn.company}, limit=1)

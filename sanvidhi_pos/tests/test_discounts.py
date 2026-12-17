@@ -181,7 +181,8 @@ class TestBillDiscount(DiscountTestCase):
 			(10000, 500, 9500, 475, 9025))
 		self.assertEqual((site["cgst"], site["sgst"], site["igst"], site["total_taxes"], site["grand_total"]), (812.25, 812.25, 0, 1624.5, 10649.5))
 		self.assertEqual(preview["discounts"], {"bill_discount": {"discount_type": "Percentage", "discount_value": 5, "reason": "Festival offer"},
-			"gross_total": 10000, "item_discount_total": 500, "bill_discount_amount": 475, "discount_total": 975})
+			"gross_total": 10000, "item_discount_total": 500, "bill_discount_amount": 475, "discount_total": 975,
+			"scheme_item_discount_total": 0, "scheme_discount_amount": 0, "free_item_count": 0})
 		invoice = self.asfsl.invoices(docstatus=0)[0]
 		self.assertEqual((invoice["apply_discount_on"], invoice["discount_amount"], invoice["additional_discount_percentage"]), ("Net Total", 475, 0))
 		self.assertEqual(invoice["items"][0]["price_list_rate"], 100)  # the selling price is kept

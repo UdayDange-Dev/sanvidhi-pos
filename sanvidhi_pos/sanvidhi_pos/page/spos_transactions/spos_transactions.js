@@ -185,6 +185,23 @@ class SposTransactions {
 		data.items.forEach((i) => (items_by_site[i.site_connection] = items_by_site[i.site_connection] || []).push(i));
 		const item_cols = [{ label: __("Item") }, { label: __("Qty"), cls: "text-right" }, { label: __("Rate"), cls: "text-right" },
 			{ label: __("Amount"), cls: "text-right" }, { label: __("Returned"), cls: "text-right" }];
+		const schemes = data.schemes || {};
+		const scheme_html = (b) => {
+			const s = schemes[b.site_connection] || {};
+			const parts = [];
+			if (flt(s.scheme_item_discount_total)) parts.push(`${__("Item scheme discounts")}: − ${S.money(Math.abs(flt(s.scheme_item_discount_total)), b.currency)}`);
+			if (flt(s.scheme_discount_amount)) parts.push(`${__("Bill scheme")}${(s.bill_schemes || []).length ? " (" + s.bill_schemes.map((x) => S.esc(x.title)).join(", ") + ")" : ""}: − ${S.money(Math.abs(flt(s.scheme_discount_amount)), b.currency)}`);
+			if (flt(s.item_discount_total)) parts.push(`${__("Manual item discounts")}: − ${S.money(Math.abs(flt(s.item_discount_total)), b.currency)}`);
+			if (flt(s.bill_discount_amount)) parts.push(`${__("Manual bill discount")}: − ${S.money(Math.abs(flt(s.bill_discount_amount)), b.currency)}`);
+			return parts.length ? `<div class="spos-preview-totals spos-muted">${parts.join(" · ")}</div>` : "";
+		};
+		const free_rows = (b) => ((schemes[b.site_connection] || {}).free_items || []).map((f) => [
+			`${S.esc(f.item_name)} <span class="spos-free-chip">${__("Free")}</span><div class="spos-muted">${S.esc(f.item_code)}${(f.schemes || []).length ? " · " + f.schemes.map((x) => S.esc(x.title)).join(", ") : ""}</div>`,
+			`${S.esc(flt(f.qty))} ${S.esc(f.uom || "")}`,
+			S.money(f.rate, b.currency),
+			S.money(f.amount, b.currency),
+			"",
+		]);
 		const sites_html = batches.map((b) => `
 			<div class="spos-preview-site ${b.status === "Failed" ? "has-error" : ""}">
 				<div class="spos-preview-head"><div>${S.site_badge(b.site_name, b.site_connection)}
@@ -193,13 +210,14 @@ class SposTransactions {
 				${S.table({
 					cols: item_cols, min: 560,
 					rows: (items_by_site[b.site_connection] || []).map((i) => [
-						`${S.esc(i.item_name)}<div class="spos-muted">${S.esc(i.item_code)}</div>`,
+						`${S.esc(i.item_name)}<div class="spos-muted">${S.esc(i.item_code)}${(i.schemes || []).length ? " · " + __("Scheme: {0}", [i.schemes.map((x) => S.esc(x.title)).join(", ")]) : ""}</div>`,
 						`${S.esc(i.qty)} ${S.esc(i.uom)}`,
 						S.money(i.remote_rate, b.currency),
 						S.money(i.remote_amount, b.currency),
 						i.returned_qty ? S.esc(i.returned_qty) : "",
-					]),
+					]).concat(free_rows(b)),
 				})}
+				${scheme_html(b)}
 				<div class="spos-preview-totals"><b>${__("Invoice total")}: ${S.money(b.rounded_total || b.grand_total, b.currency)}</b></div>
 			</div>`).join("") || `<div class="spos-note">${__("No business has prepared an invoice for this transaction yet.")}</div>`;
 		const unbatched = data.items.filter((i) => !batches.some((b) => b.site_connection === i.site_connection));

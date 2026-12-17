@@ -20,6 +20,7 @@ Create one user just for Sanvidhi POS. Do not use Administrator or a person's ac
 | Create, submit and read Sales Invoices and returns | Sales Invoice | Accounts User (no cancel) |
 | **Read selling prices** | **Item Price** | **None of the above** — see below |
 | **Delete its own unconfirmed draft invoices** (abandoned previews) | **Sales Invoice** | **None of the above** — see below |
+| Read promotional schemes (offers on cards and in the cart; optional) | **Pricing Rule** | **None of the above** — see below |
 
 In ERPNext v16, **Item Price** is readable only by *Sales Master Manager* and *Purchase Master Manager*
 (which can also edit item masters), and deleting a Sales Invoice is allowed only to *Accounts Manager*.
@@ -30,7 +31,10 @@ Don't grant those roles. Instead:
 3. Choose DocType *Sales Invoice*, add the role at level 0 with **Read** and **Delete** only.
    Sanvidhi POS deletes only draft invoices it created for a preview that was abandoned or changed;
    ERPNext itself never allows a submitted invoice to be deleted.
-4. Give the integration user: *Sales User*, *Stock User*, *Accounts User* and *Sanvidhi POS Integration*.
+4. Optional, for scheme offers: choose DocType *Pricing Rule*, add the role at level 0 with **Read** only.
+   In ERPNext v16 only manager roles that can also edit pricing rules may read them. Never give write access:
+   Sanvidhi POS does not change pricing rules or promotional schemes.
+5. Give the integration user: *Sales User*, *Stock User*, *Accounts User* and *Sanvidhi POS Integration*.
 
 Until this is done the connection test reports `Missing read access to: Item Price` or
 `Missing Sales Invoice permission: delete`.
@@ -80,6 +84,8 @@ Then press **Test Connection**. It checks, without creating anything:
 7. **Warehouse** — exists and belongs to the company.
 8. **Price list** — exists, is enabled and is a selling list.
 9. **Walk-in customer** — exists.
+10. **Promotional schemes** — read access to Pricing Rule. Without it the test passes with a warning: offers are
+    shown as unavailable, and each business still applies its schemes at checkout. See `promotional-schemes.md`.
 
 A passed test records the verified host and remote company. Then press **Synchronise Products**.
 
