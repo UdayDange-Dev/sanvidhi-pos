@@ -6,19 +6,31 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import now_datetime
 
+LINKED = "Linked"
+
 
 class SanvidhiCustomerMapping(Document):
+	"""One local customer on one business site. Only a Linked mapping with a customer ID is ever used on an
+	invoice. The other states (Creating, Outcome Unknown, Failed, Needs Verification) hold the slot while the
+	POS finds out, so a second request cannot create the customer twice (unique customer + site)."""
+
 	def validate(self):
-		self.remote_customer = (self.remote_customer or "").strip()
+		from sanvidhi_pos.utils.exceptions import MappingExistsError
+
+		self.remote_customer = (self.remote_customer or "").strip() or None
+		self.status = self.status or LINKED
 		duplicate = frappe.db.get_value(
 			self.doctype,
 			{"customer": self.customer, "site_connection": self.site_connection, "name": ["!=", self.name]},
 			"name",
 		)
 		if duplicate:
-			frappe.throw(_("{0} already has a mapping for {1}: {2}").format(self.customer, self.site_connection, duplicate))
+			frappe.throw(_("{0} already has a mapping for {1}: {2}").format(self.customer, self.site_connection, duplicate), MappingExistsError)
+		if self.status == LINKED and not self.remote_customer:
+			frappe.throw(_("A Linked mapping needs the customer ID on the business site."))
 
-		if (self.is_new() or self.has_value_changed("remote_customer")) and not self.flags.remote_verified:
+		changed = self.is_new() or self.has_value_changed("remote_customer") or self.has_value_changed("status")
+		if self.status == LINKED and changed and not self.flags.remote_verified:
 			self._verify_remote()
 
 	def _verify_remote(self):

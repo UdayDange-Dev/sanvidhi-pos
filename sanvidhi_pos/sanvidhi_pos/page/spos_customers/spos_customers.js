@@ -46,13 +46,15 @@ class SposCustomers {
 		const d = new frappe.ui.Dialog({
 			title: __("New Customer"),
 			fields: [
-				{ fieldtype: "Data", fieldname: "customer_name", label: __("Customer Name"), reqd: 1 },
-				{ fieldtype: "Data", fieldname: "mobile_no", label: __("Mobile") },
+				{ fieldtype: "Data", fieldname: "customer_name", label: __("Name"), reqd: 1 },
+				{ fieldtype: "Data", fieldname: "mobile_no", label: __("Mobile number"), reqd: 1 },
 				{ fieldtype: "Data", fieldname: "email_id", label: __("Email"), options: "Email" },
+				{ fieldtype: "Small Text", fieldname: "address", label: __("Address (optional)"), description: __("Kept on this POS only.") },
 			],
 			primary_action_label: __("Create"),
 			primary_action: async (v) => {
 				const c = await this.S.call("customers.create_customer", v);
+				if (c.existing) frappe.show_alert({ message: this.S.esc(c.message), indicator: "blue" }, 6);
 				d.hide();
 				if (this.S.can("manage")) await this.S.ensure_customer(c.name).catch(() => {});
 				this.open(c);
@@ -68,22 +70,36 @@ class SposCustomers {
 		const rows = await S.get("customers.get_customer_sites", { customer: customer.name });
 		const $d = this.$body.find(".spos-detail");
 		this.$body.find(".spos-customer-list tr").removeClass("is-active").filter((_, el) => el.dataset.name === customer.name).addClass("is-active");
+		const manager = S.can("manage");
+		// Cashiers see whether the customer is ready on each business; the businesses' own references and the
+		// manual link tool are for managers.
+		const state = (r) => {
+			const key = r.mapped ? "linked" : { Creating: "creating", "Outcome Unknown": "unknown", Failed: "failed", "Needs Verification": "choose" }[r.status] || "missing";
+			const [label, color] = S.customer_state(key);
+			return `<span class="indicator-pill ${color}">${S.esc(label)}</span>`;
+		};
 		$d.html(`<header><h5 class="spos-ellipsis">${S.esc(customer.customer_name)} <span class="spos-muted">${S.esc(customer.name)}</span></h5>
 				<div class="spos-panel-tools">${S.can("manage") && rows.some((r) => !r.mapped) ? `<button type="button" class="btn btn-default btn-sm spos-ensure">${__("Set up everywhere")}</button>` : ""}
 					<a href="/desk/spos-dues/${encodeURIComponent(customer.name)}">${__("Dues")}</a>
 					<a href="/desk/customer/${encodeURIComponent(customer.name)}">${__("Open customer")}</a></div></header>
 			<div class="spos-note">${__("A sale to this customer can only be invoiced on businesses where the customer is linked. Without a customer, each business's walk-in customer is used.")}</div>
 			${rows.length
-				? S.table({
-					cols: [{ label: __("Business") }, { label: __("Customer on that business") }, { label: __("How") }, { label: "", cls: "text-right" }],
-					min: 560,
-					rows: rows.map((r) => [
-						S.site_badge(r.site_name, r.site_connection),
-						r.mapped ? `<b>${S.esc(r.remote_customer)}</b><div class="spos-muted">${S.esc(r.remote_customer_name || "")}</div>` : `<span class="spos-muted">${__("Not linked")}</span>`,
-						`<span class="spos-muted">${S.esc(__(r.mapping_source || "—"))}</span>`,
-						`<button class="btn btn-xs btn-default spos-link" data-site="${S.esc(r.site_connection)}" data-name="${S.esc(r.site_name)}" data-create="${r.allow_customer_creation ? 1 : 0}">${r.mapped ? __("Change") : __("Link")}</button>`,
-					]),
-				})
+				? manager
+					? S.table({
+						cols: [{ label: __("Business") }, { label: __("Status") }, { label: __("Customer on that business") }, { label: __("How") }, { label: "", cls: "text-right" }],
+						min: 640,
+						rows: rows.map((r) => [
+							S.site_badge(r.site_name, r.site_connection),
+							state(r),
+							r.mapped ? `<b>${S.esc(r.remote_customer)}</b><div class="spos-muted">${S.esc(r.remote_customer_name || "")}</div>` : `<span class="spos-muted">${__("Not linked")}</span>`,
+							`<span class="spos-muted">${S.esc(__(r.mapping_source || "—"))}</span>`,
+							`<button class="btn btn-xs btn-default spos-link" data-site="${S.esc(r.site_connection)}" data-name="${S.esc(r.site_name)}" data-create="${r.allow_customer_creation ? 1 : 0}">${r.mapped ? __("Change") : __("Link")}</button>`,
+						]),
+					})
+					: S.table({
+						cols: [{ label: __("Business") }, { label: __("Status") }],
+						rows: rows.map((r) => [S.site_badge(r.site_name, r.site_connection), state(r)]),
+					})
 				: S.empty_state(__("No business sites are enabled."), "integration")}`);
 		// stacked layout (tablets, phones): the detail is below the list, so bring it into view
 		if (window.matchMedia("(max-width: 992px)").matches) $d[0].scrollIntoView({ block: "start" });

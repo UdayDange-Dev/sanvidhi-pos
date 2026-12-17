@@ -57,6 +57,7 @@
 				type: opts.type || "POST",
 				freeze: !!opts.freeze,
 				freeze_message: opts.freeze_message,
+				silent: !!opts.silent,
 				callback: (r) => resolve(r.message),
 				error: (r) => reject(r),
 			});
@@ -303,6 +304,7 @@
 				${r.return_against ? `<div><span>${__("Against")}</span><b>${esc(r.return_against)}</b></div>` : ""}
 				<div><span>${__("Date")}</span><span>${datetime(r.posting_datetime)}</span></div>
 				<div><span>${__("Customer")}</span><span>${esc(r.customer_name || __("Walk-in"))}</span></div>
+				${r.customer_address ? `<div><span>${__("Address")}</span><span class="spos-r-address">${esc(r.customer_address)}</span></div>` : ""}
 				<div><span>${__("Cashier")}</span><span>${esc(r.cashier_name || r.cashier || "")}</span></div>
 			</div>
 			${businesses}
@@ -390,7 +392,24 @@
 			.forEach(([route, label]) => page.add_inner_button(label, () => frappe.set_route(...route.split("/")), __("Go to")));
 	}
 
-	// Create or find a customer on every business of the profile. Shows what is left to do; nothing is merged.
+	// Customer set-up states, in the cashier's words. Customer IDs on the businesses are never shown.
+	const CUSTOMER_STATE = {
+		linked: [__("Ready"), "green"],
+		created: [__("Ready"), "green"],
+		walk_in: [__("Walk-in"), "green"],
+		choose: [__("Confirm customer"), "orange"],
+		unknown: [__("Pending"), "orange"],
+		creating: [__("In progress"), "orange"],
+		failed: [__("Not ready"), "red"],
+		unavailable: [__("Not reachable"), "red"],
+		off: [__("Not allowed"), "gray"],
+		not_configured: [__("Not configured"), "gray"],
+		missing: [__("Not set up"), "gray"],
+	};
+	const customer_state = (state) => CUSTOMER_STATE[state] || [state, "gray"];
+
+	// Create or find a customer on every business of the profile (the customer pages). Shows what is left to do;
+	// nothing is merged. The POS counter sets a customer up per cart instead (customers.prepare_customer).
 	async function ensure_customer(customer, pos_profile) {
 		const rows = await call("customers.ensure_customer", { customer, pos_profile }, { freeze: true, freeze_message: __("Setting up the customer on each business…") });
 		const open = rows.filter((r) => !["linked", "created"].includes(r.state));
@@ -398,14 +417,12 @@
 			frappe.show_alert({ message: __("The customer is set up on every business."), indicator: "green" });
 			return rows;
 		}
-		const LABEL = { linked: __("Linked"), created: __("Created"), choose: __("Choose"), off: __("Not allowed"), failed: __("Failed") };
-		const COLOR = { linked: "green", created: "green", choose: "orange", off: "gray", failed: "red" };
 		frappe.msgprint({
 			title: __("Customer is not ready on every business"),
 			indicator: "orange",
-			message: `${rows.map((r) => `<div class="spos-status-site"><div>${site_badge(r.site_name, r.site_connection)} <b>${esc(r.remote_customer || "")}</b>
-				${r.message ? `<div class="spos-muted">${esc(r.message)}</div>` : ""}</div><span class="indicator-pill ${COLOR[r.state]} spos-pill">${esc(LABEL[r.state])}</span></div>`).join("")}
-				<div class="spos-note">${__("Use Link next to the business to choose an existing customer. Repeating the setup only does what is missing.")}</div>`,
+			message: `${rows.map((r) => { const [label, color] = customer_state(r.state); return `<div class="spos-status-site"><div>${site_badge(r.site_name, r.site_connection)}
+				${r.message ? `<div class="spos-muted">${esc(r.message)}</div>` : ""}</div><span class="indicator-pill ${color} spos-pill">${esc(label)}</span></div>`; }).join("")}
+				<div class="spos-note">${__("Repeating the setup only does what is missing. Nothing is merged or overwritten.")}</div>`,
 		});
 		return rows;
 	}
@@ -438,6 +455,7 @@
 		print_html,
 		due_receipt_html,
 		ensure_customer,
+		customer_state,
 		nav_buttons,
 		ASSETS: ["/assets/sanvidhi_pos/js/sanvidhi_pos/common.js", "/assets/sanvidhi_pos/css/sanvidhi_pos.css"],
 	};

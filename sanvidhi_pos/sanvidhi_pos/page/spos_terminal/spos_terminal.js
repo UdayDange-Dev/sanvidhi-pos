@@ -663,6 +663,7 @@ class SposTerminal {
 				this.txn = r.name;
 				localStorage.setItem(this.storage_key(), r.name);
 				this.render_cart();
+				if (this.customer_sites_key() !== this.customer_key) this.customer_preparing = this.prepare_customer();
 			} catch (e) {
 				// The server refused the cart (item gone, site disabled...): reload what the server holds.
 				if (this.txn) await this.restore(this.txn, true);
@@ -714,7 +715,8 @@ class SposTerminal {
 			this.customer = cart.customer ? { name: cart.customer, customer_name: cart.customer_name } : null;
 			localStorage.setItem(this.storage_key(), cart.name);
 			this.render_cart();
-			this.load_customer_sites();
+			this.render_customer();
+			this.customer_preparing = this.prepare_customer();
 		} catch (e) {
 			localStorage.removeItem(this.storage_key());
 			this.reset_cart();
@@ -812,22 +814,37 @@ class SposTerminal {
 			title: __("Customer"),
 			size: "large",
 			fields: [
-				{ fieldtype: "Data", fieldname: "q", label: __("Search by name, mobile or email") },
+				{ fieldtype: "Data", fieldname: "q", label: __("Search by mobile number or name") },
 				{ fieldtype: "HTML", fieldname: "results" },
 				{ fieldtype: "Section Break", label: __("New customer"), collapsible: 1 },
-				{ fieldtype: "Data", fieldname: "customer_name", label: __("Customer Name") },
-				{ fieldtype: "Column Break" },
-				{ fieldtype: "Data", fieldname: "mobile_no", label: __("Mobile") },
-				{ fieldtype: "Data", fieldname: "email_id", label: __("Email"), options: "Email" },
+				{ fieldtype: "Data", fieldname: "customer_name", label: __("Name") },
+				{ fieldtype: "Data", fieldname: "mobile_no", label: __("Mobile number") },
+				{ fieldtype: "Small Text", fieldname: "address", label: __("Address (optional)"), description: __("Kept on this POS only.") },
 			],
 			primary_action_label: __("Create and select"),
-			primary_action: async (v) => {
-				if (!v.customer_name) return frappe.msgprint(__("Enter the customer's name to create one."));
-				const c = await S.call("customers.create_customer", { customer_name: v.customer_name, mobile_no: v.mobile_no, email_id: v.email_id });
-				d.hide();
-				// On every business of this counter. What cannot be done now is shown and can be repeated.
-				await S.ensure_customer(c.name, this.profile.name).catch(() => {});
-				this.set_customer(c);
+			primary_action: async () => {
+				// Read the inputs, not get_values(): a value the cashier typed is what is sent.
+				const name = (d.fields_dict.customer_name.$input.val() || "").trim();
+				const mobile = (d.fields_dict.mobile_no.$input.val() || "").trim();
+				const address = (d.fields_dict.address.$input.val() || "").trim();
+				if (!name || !mobile) {
+					const missing = !name ? d.fields_dict.customer_name : d.fields_dict.mobile_no;
+					missing.$wrapper.find(".spos-hint").remove();
+					missing.$wrapper.append(`<div class="spos-hint spos-error-text">${!name ? __("Enter the customer's name.") : __("Enter the customer's mobile number.")}</div>`);
+					missing.$input.trigger("focus");
+					return;
+				}
+				d.get_primary_btn().prop("disabled", true);
+				try {
+					const c = await S.call("customers.create_customer", { customer_name: name, mobile_no: mobile, address }, { freeze: true });
+					if (c.existing) frappe.show_alert({ message: S.esc(c.message), indicator: "blue" }, 6);
+					d.hide();
+					this.set_customer(c);
+				} catch (e) {
+					/* shown by the server message */
+				} finally {
+					d.get_primary_btn().prop("disabled", false);
+				}
 			},
 			secondary_action_label: __("Walk-in customer"),
 			secondary_action: () => {
@@ -835,105 +852,179 @@ class SposTerminal {
 				this.set_customer(null);
 			},
 		});
+		d.$wrapper.addClass("spos-cust-dialog");
+		d.fields_dict.customer_name.$input.on("input", () => d.fields_dict.customer_name.$wrapper.find(".spos-hint").remove());
+		d.fields_dict.mobile_no.$input.attr({ inputmode: "tel", autocomplete: "off" }).on("input", () => d.fields_dict.mobile_no.$wrapper.find(".spos-hint").remove());
 		const $res = d.fields_dict.results.$wrapper;
-		let rows = [];
-		$res.on("click", "tr[data-i]", (e) => {
-			d.hide();
-			this.set_customer(rows[Number($(e.currentTarget).attr("data-i"))]);
-		});
+		let results = [];
+		let seq = 0;
+		const chip = (site) => {
+			const [label, color] = {
+				linked: [__("Available"), "green"], found: [__("Available"), "green"], missing: [__("Will be set up"), "gray"],
+				unknown: [__("Pending"), "orange"], verify: [__("Confirm"), "orange"],
+			}[site.state] || [site.state, "gray"];
+			return `<span class="spos-cust-chip">${S.site_badge(site.site_name, site.site_connection)}<span class="indicator-pill ${color}">${S.esc(label)}</span></span>`;
+		};
+		const render = (r) => {
+			results = r.results || [];
+			const down = (r.sites || []).filter((s) => s.status !== "ok");
+			const notes = down.map((s) => `<div class="spos-note spos-cust-down">${s.status === "off"
+				? __("{0} cannot be searched from this POS.", [S.esc(s.site_name)])
+				: __("{0} could not be reached. Its customers are not shown.", [S.esc(s.site_name)])}</div>`).join("");
+			if (!results.length) {
+				$res.html(notes + S.empty_state(r.query && r.query.length >= 2
+					? __("No customer found. Create a new customer below.")
+					: __("Type at least 2 letters or 4 digits.")));
+				if (r.query && r.query.length >= 2) {
+					d.fields_dict.customer_name.$wrapper.closest(".form-section").find(".section-head.collapsed").trigger("click");
+					const digits = r.query.replace(/[^\d+]/g, "");
+					if (digits.length >= 10 && !d.fields_dict.mobile_no.$input.val()) d.fields_dict.mobile_no.$input.val(r.query);
+					else if (!digits && !d.fields_dict.customer_name.$input.val()) d.fields_dict.customer_name.$input.val(r.query);
+				}
+				return;
+			}
+			$res.html(notes + `<div class="spos-cust-results">${results.map((c, i) => `<div class="spos-cust-result spos-click" role="button" tabindex="0" data-i="${i}">
+				<div class="spos-cust-main"><b>${S.esc(c.customer_name)}</b>
+					<span class="spos-muted">${S.esc(c.mobile_no || __("No mobile number"))}</span>
+					${c.address ? `<div class="spos-muted spos-cust-addr">${S.esc(c.address)}</div>` : ""}</div>
+				<div class="spos-cust-chips">${(c.sites || []).map(chip).join("")}</div></div>`).join("")}</div>`);
+		};
 		const search = frappe.utils.debounce(async () => {
-			rows = await S.get("customers.search_customers", { query: d.get_value("q") || "" });
-			$res.html(rows.length
-				? `<table class="spos-table">${rows.map((r, i) => `<tr class="spos-click" data-i="${i}"><td><b>${S.esc(r.customer_name)}</b><div class="spos-muted">${S.esc(r.name)}</div></td>
-					<td>${S.esc(r.mobile_no || "")}</td><td>${S.esc(r.email_id || "")}</td></tr>`).join("")}</table>`
-				: S.empty_state(__("No customers found.")));
-		}, 250);
-		d.fields_dict.q.$input.on("input", search);
-		search();
+			const n = ++seq;
+			const query = (d.fields_dict.q.$input.val() || "").trim();
+			if (query.length < 2) return render({ query, results: [], sites: [] });
+			$res.html(`<div class="spos-empty">${__("Searching…")}</div>`);
+			try {
+				const r = await S.get("customers.find_customers", { query, pos_profile: this.profile.name });
+				if (n === seq) render(r); // a slower, older answer never replaces a newer one
+			} catch (e) {
+				if (n === seq) $res.html(S.empty_state(__("Customers could not be searched. Try again."), "triangle-alert"));
+			}
+		}, 300);
+		const pick = async (c) => {
+			if (!c) return;
+			if (c.customer) {
+				d.hide();
+				return this.set_customer({ name: c.customer, customer_name: c.customer_name });
+			}
+			try {
+				const local = await S.call("customers.select_customer", { sources: JSON.stringify(c.sources || []), pos_profile: this.profile.name }, { freeze: true });
+				d.hide();
+				this.set_customer(local);
+			} catch (e) {
+				/* shown */
+			}
+		};
+		$res.on("click", ".spos-cust-result", (e) => pick(results[Number($(e.currentTarget).attr("data-i"))]));
+		$res.on("keydown", ".spos-cust-result", (e) => {
+			if (e.key === "Enter") pick(results[Number($(e.currentTarget).attr("data-i"))]);
+		});
+		d.fields_dict.q.$input.attr({ autocomplete: "off" }).on("input", search);
+		render({ query: "", results: [], sites: [] });
 		d.show();
 		setTimeout(() => d.fields_dict.q.$input.trigger("focus"), 200);
 	}
 
-	set_customer(c) {
+	async set_customer(c) {
 		this.customer = c ? { name: c.name, customer_name: c.customer_name } : null;
+		this.customer_key = null;
 		this.render_customer();
-		this.load_customer_sites();
-		if (this.lines.length || this.txn) this.save().catch(() => {});
-	}
-
-	async load_customer_sites() {
-		const $el = this.$body.find(".spos-cust-sites").empty();
-		if (!this.customer) return;
-		const S = this.S;
-		const rows = await S.get("customers.get_customer_sites", { customer: this.customer.name, pos_profile: this.profile.name });
-		this.customer_sites = rows;
-		$el.html(rows.map((r) => `<span style="margin-right:8px;white-space:nowrap">${S.site_badge(r.site_name, r.site_connection)}
-			${r.mapped ? `<span class="spos-stock-ok" title="${S.esc(r.remote_customer_name || "")}">✓ ${S.esc(r.remote_customer)}</span>`
-				: `<a class="spos-map" role="button" data-site="${S.esc(r.site_connection)}">${__("Link")}</a>`}</span>`).join("")
-			+ (rows.length > 1 && rows.some((r) => !r.mapped && r.allow_customer_creation) ? `<a class="spos-ensure" role="button">${__("Set up everywhere")}</a>` : ""));
-		$el.off("click").on("click", ".spos-map", (e) => this.map_customer($(e.currentTarget).attr("data-site")));
-		$el.on("click", ".spos-ensure", async () => {
-			await S.ensure_customer(this.customer.name, this.profile.name).catch(() => {});
-			this.load_customer_sites();
-		});
-	}
-
-	map_customer(site, on_done) {
-		const S = this.S;
-		const info = (this.customer_sites || []).find((r) => r.site_connection === site) || {};
-		const site_name = info.site_name || site;
-		let rows = [];
-		const d = new frappe.ui.Dialog({
-			title: __("Link {0} on {1}", [S.esc(this.customer.customer_name), S.esc(site_name)]),
-			size: "large",
-			fields: [
-				{ fieldtype: "HTML", fieldname: "note" },
-				{ fieldtype: "Data", fieldname: "q", label: __("Search customers on {0}", [S.esc(site_name)]), default: this.customer.customer_name },
-				{ fieldtype: "HTML", fieldname: "results" },
-			],
-		});
-		if (info.allow_customer_creation) {
-			d.set_primary_action(__("Create on {0}", [S.esc(site_name)]), async () => {
-				const r = await S.call("customers.create_remote_customer", { customer: this.customer.name, site_connection: site, pos_profile: this.profile.name }, { freeze: true });
-				if (!r.created) {
-					frappe.show_alert({ message: S.esc(r.message), indicator: "orange" }, 8);
-					rows = r.candidates || [];
-					render();
-					return;
-				}
-				d.hide();
-				frappe.show_alert({ message: __("Customer created on {0}.", [S.esc(site_name)]), indicator: "green" });
-				await this.load_customer_sites();
-				on_done && on_done();
-			});
+		this.$body.find(".spos-cust-sites").empty();
+		if (!this.lines.length && !this.txn) return;
+		try {
+			await this.save(); // prepares the customer on the cart's businesses (the key changed)
+		} catch (e) {
+			/* the cart is reloaded from the server */
 		}
-		d.fields_dict.note.$wrapper.html(`<div class="spos-note">${__("Customers are never merged automatically. Pick the matching customer on this business, or create one if none exists there.")}</div>`);
-		const $res = d.fields_dict.results.$wrapper;
-		const render = () => {
-			$res.html(rows.length
-				? `<table class="spos-table">${rows.map((r, i) => `<tr><td><b>${S.esc(r.customer_name)}</b><div class="spos-muted">${S.esc(r.name)}</div></td>
-					<td>${S.esc(r.mobile_no || "")}</td><td>${S.esc(r.email_id || "")}</td>
-					<td class="text-right"><button class="btn btn-xs btn-default spos-link" data-i="${i}">${__("Link")}</button></td></tr>`).join("")}</table>`
-				: S.empty_state(__("No matching customer on this business.")));
-		};
-		const search = frappe.utils.debounce(async () => {
-			$res.html(`<div class="spos-empty">${__("Searching {0}…", [S.esc(site_name)])}</div>`);
+	}
+
+	// The customer is set up on the businesses in the cart, and only those: when the cart's businesses change,
+	// it is done again for the new ones. Without a customer, each business must have a walk-in customer.
+	customer_sites_key() {
+		const sites = [...new Set(this.lines.map((l) => l.site_connection))].sort();
+		return `${this.txn || ""}|${this.customer ? this.customer.name : ""}|${sites.join(",")}`;
+	}
+
+	async prepare_customer() {
+		const $el = this.$body.find(".spos-cust-sites");
+		if (!this.txn || !this.lines.length) {
+			$el.empty();
+			this.customer_key = null;
+			return null;
+		}
+		const S = this.S;
+		const key = this.customer_sites_key();
+		this.customer_key = key;
+		const n = (this.customer_seq = (this.customer_seq || 0) + 1);
+		if (this.customer) $el.html(`<div class="spos-cust-status">${__("Preparing customer records for the businesses in this cart…")}</div>`);
+		let r;
+		try {
+			r = await S.call("customers.prepare_customer", { transaction: this.txn }, { silent: true });
+		} catch (e) {
+			if (n !== this.customer_seq) return null;
+			this.customer_key = null;
+			$el.html(`<div class="spos-cust-status is-warn">${__("The customer could not be prepared.")} <a class="spos-cust-retry" role="button">${__("Retry")}</a></div>`);
+			$el.off("click").on("click", ".spos-cust-retry", () => this.prepare_customer());
+			return null;
+		}
+		if (n !== this.customer_seq) return null; // the customer or the cart changed meanwhile
+		this.customer_rows = r.rows || [];
+		this.render_customer_status(r);
+		return r;
+	}
+
+	render_customer_status(r) {
+		const S = this.S;
+		const $el = this.$body.find(".spos-cust-sites");
+		const rows = r.rows || [];
+		if (r.ready) {
+			$el.html(r.customer && rows.length ? `<div class="spos-cust-status is-ok">${frappe.utils.icon("check", "xs")} ${__("Customer is ready for checkout.")}</div>` : "");
+			return;
+		}
+		const ok = (s) => ["linked", "created", "walk_in"].includes(s);
+		const lines = rows.map((row) => {
+			const [label, color] = S.customer_state(row.state);
+			return `<div class="spos-cust-site">${S.site_badge(row.site_name, row.site_connection)}<span class="indicator-pill ${color}">${S.esc(label)}</span>
+				${ok(row.state) ? "" : `<span class="spos-cust-msg">${S.esc(row.message || "")}</span>`}
+				${row.state === "choose" ? `<a class="spos-cust-confirm" role="button" data-site="${S.esc(row.site_connection)}">${__("Confirm customer")}</a>` : ""}</div>`;
+		}).join("");
+		const retry = r.customer && rows.some((row) => ["unknown", "failed", "unavailable", "creating", "missing"].includes(row.state));
+		const partial = r.customer && rows.some((row) => ok(row.state));
+		$el.html(`<div class="spos-cust-status is-warn">${partial ? __("Customer found. Some businesses still need attention before checkout.") : r.customer ? __("Customer is not ready for checkout yet.") : __("Walk-in sale is not possible for every business in this cart.")}
+			${retry ? `<a class="spos-cust-retry" role="button">${__("Retry")}</a>` : ""}</div>${lines}`);
+		$el.off("click")
+			.on("click", ".spos-cust-retry", () => this.prepare_customer())
+			.on("click", ".spos-cust-confirm", (e) => this.confirm_customer($(e.currentTarget).attr("data-site")));
+	}
+
+	// A business has a customer who may be the same person: the cashier confirms who it is. Nothing is merged
+	// automatically, and the business's own references are never shown.
+	confirm_customer(site, on_done) {
+		const S = this.S;
+		const row = (this.customer_rows || []).find((r) => r.site_connection === site);
+		if (!row || !this.customer) return;
+		const d = new frappe.ui.Dialog({ title: __("Confirm customer on {0}", [S.esc(row.site_name)]), fields: [{ fieldtype: "HTML", fieldname: "body" }] });
+		d.$wrapper.addClass("spos-cust-dialog");
+		const cands = row.candidates || [];
+		d.fields_dict.body.$wrapper.html(`<div class="spos-note">${__("{0} already has a customer who may be {1}. Choose the same person, or create a new customer there.", [S.esc(row.site_name), `<b>${S.esc(this.customer.customer_name)}</b>`])}</div>
+			<div class="spos-cust-results">${cands.map((c, i) => `<div class="spos-cust-result">
+				<div class="spos-cust-main"><b>${S.esc(c.customer_name)}</b> <span class="spos-muted">${S.esc(c.mobile_no || __("No mobile number"))}</span></div>
+				<button class="btn btn-xs btn-default spos-cust-same" data-i="${i}">${__("This is the customer")}</button></div>`).join("")}</div>
+			<button class="btn btn-sm btn-default spos-cust-new" style="margin-top:10px">${__("None of these — create new")}</button>`);
+		const choose = async (choice) => {
 			try {
-				rows = await S.get("customers.search_remote_customers", { site_connection: site, query: d.get_value("q") || "", pos_profile: this.profile.name });
-				render();
+				const r = await S.call("customers.resolve_customer_match", { transaction: this.txn, site_connection: site, choice }, { freeze: true });
+				d.hide();
+				// Success shows in the customer status line; only something left to do is announced.
+				if (!["linked", "created"].includes(r.state)) frappe.show_alert({ message: S.esc(r.message || __("The customer is not ready on this business yet.")), indicator: "orange" }, 8);
 			} catch (e) {
-				$res.html(S.empty_state(__("Could not search this business."), "triangle-alert"));
+				return;
 			}
-		}, 400);
-		$res.on("click", ".spos-link", async (e) => {
-			const r = rows[Number($(e.currentTarget).attr("data-i"))];
-			await S.call("customers.link_remote_customer", { customer: this.customer.name, site_connection: site, remote_customer: r.name, pos_profile: this.profile.name }, { freeze: true });
-			d.hide();
-			await this.load_customer_sites();
+			await this.prepare_customer();
 			on_done && on_done();
-		});
-		d.fields_dict.q.$input.on("input", search);
-		search();
+		};
+		d.fields_dict.body.$wrapper.on("click", ".spos-cust-same", (e) => choose(cands[Number($(e.currentTarget).attr("data-i"))].name));
+		d.fields_dict.body.$wrapper.on("click", ".spos-cust-new", () => choose("__new__"));
 		d.show();
 	}
 
@@ -945,6 +1036,7 @@ class SposTerminal {
 		this.busy = true;
 		try {
 			await this.save();
+			await (this.customer_preparing || Promise.resolve()).catch(() => {}); // never two customer set-ups at once
 			await this.open_preview(this.txn, true);
 		} catch (e) {
 			/* error already shown */
@@ -1008,12 +1100,12 @@ class SposTerminal {
 					${row(__("Total tax"), S.money(s.total_taxes, s.currency))}
 					${row(__("Invoice total"), S.money(s.rounded_total || s.grand_total, s.currency), "spos-strong")}
 				</div>`;
-				const needs_link = s.error && /not linked/i.test(s.error) && this.customer;
+				const needs_customer = s.error && s.error_type === "Customer" && this.customer;
 				return `<div class="spos-preview-site ${s.error ? "has-error" : ""}">
 					<div class="spos-preview-head"><div>${S.site_badge(s.site_name, s.site_connection)} <b>${S.esc(s.company)}</b>
 						<span class="spos-muted">${s.remote_invoice && !s.error ? __("Draft {0}", [S.esc(s.remote_invoice)]) : ""}</span></div>${S.indicator(s.error ? "Failed" : s.status)}</div>
 					${s.error ? `<div class="spos-error-text">${S.esc(s.error)}</div>` : ""}
-					${needs_link ? `<button class="btn btn-xs btn-default spos-fix-link" data-site="${S.esc(s.site_connection)}" style="margin:6px 0">${__("Link customer on {0}", [S.esc(s.site_name)])}</button>` : ""}
+					${needs_customer ? `<button class="btn btn-xs btn-default spos-fix-customer" data-site="${S.esc(s.site_connection)}" style="margin:6px 0">${__("Fix customer on {0}", [S.esc(s.site_name)])}</button>` : ""}
 					${items}
 					${s.error ? "" : summary}
 				</div>`;
@@ -1034,13 +1126,20 @@ class SposTerminal {
 				? __("These figures were calculated by each business. Take the payment next: you see how it is shared before anything is submitted.")
 				: __("Some businesses could not prepare an invoice. Fix the problem shown and review again, or go back to the cart.")}</div>
 			${preview.expires_at ? `<div class="spos-muted">${__("This review expires at {0}.", [S.datetime(preview.expires_at)])}</div>` : ""}`);
-		d.fields_dict.body.$wrapper.on("click", ".spos-fix-link", (e) => {
+		// The customer was not ready on a business: set it up again (or let the cashier confirm who it is) and review again.
+		d.fields_dict.body.$wrapper.on("click", ".spos-fix-customer", async (e) => {
 			const site = $(e.currentTarget).attr("data-site");
-			this.load_customer_sites().then(() => this.map_customer(site, () => {
+			const again = () => {
 				left = true;
 				d.hide();
 				this.open_preview(txn, true);
-			}));
+			};
+			const r = await this.prepare_customer();
+			const row = r && (r.rows || []).find((x) => x.site_connection === site);
+			if (!row) return;
+			if (row.state === "choose") return this.confirm_customer(site, again);
+			if (["linked", "created"].includes(row.state)) return again();
+			frappe.show_alert({ message: S.esc(row.message || __("The customer is not ready on this business yet.")), indicator: "orange" }, 8);
 		});
 
 		const request_id = frappe.utils.get_random(16);

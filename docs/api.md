@@ -46,12 +46,16 @@ overlap or skip a row.
 | Endpoint | Method | Roles | Purpose |
 |---|---|---|---|
 | `search_customers(query?, limit=20)` | GET | SELL | Local customers. |
-| `create_customer(customer_name, mobile_no?, email_id?)` | POST | SELL | Create a local customer (no remote effect). |
-| `get_customer_sites(customer, pos_profile?)` | GET | VIEW | Mapping status of the customer on each site. |
+| `create_customer(customer_name, mobile_no, email_id?, address?)` | POST | SELL | Create a local customer (no remote effect). Mobile number required and normalised; `address` is kept on this site only (`spos_address`). A number already used by a customer with a compatible name returns that customer with `existing: true`; used under another name, it is refused. 30/min. |
+| `find_customers(query, pos_profile?)` | GET | SELL + profile | One result per person from this site and the profile's businesses, by name or mobile number in any format: `{query, results: [{key, customer, customer_name, mobile_no, address, sites: [{site_connection, site_name, state}], sources}], sites: [{site_connection, site_name, status, message}]}`. `state`: linked, found, missing, unknown, verify. `customer` is null for someone found only on businesses (then `sources` is used to select them). A business that does not answer is reported in `sites`. 120/min. |
+| `select_customer(sources, pos_profile?)` | POST | SELL + profile | Select a customer found only on businesses: returns this site's customer (found by mobile number or created) and links each business that had exactly one match. 30/min. |
+| `prepare_customer(transaction)` | POST | SELL + owner | Set the cart's customer up on exactly the businesses in the cart: `{customer, ready, rows: [{site_connection, site_name, state, message, candidates}]}`. Without a customer, `state` is walk_in or not_configured. Safe to repeat. Cashiers get no business IDs or technical detail. 60/min. |
+| `resolve_customer_match(transaction, site_connection, choice)` | POST | SELL + owner | A person resolves Needs Verification for a business in the cart: `choice` is a candidate's name or `__new__` (create). Replacing a different Linked customer is for managers. 30/min. |
+| `get_customer_sites(customer, pos_profile?)` | GET | VIEW | Mapping status of the customer on each site (`mapped`, `status`). Business customer IDs only for managers. |
 | `search_remote_customers(site_connection, query?, pos_profile?)` | GET | SELL + site access | Search customers on a business site. |
 | `link_remote_customer(customer, site_connection, remote_customer, pos_profile?)` | POST | SELL + site access | Map to an existing remote customer (verified remotely). |
 | `create_remote_customer(customer, site_connection, pos_profile?)` | POST | SELL + site access | Create the customer on the business site (if allowed) and map it. |
-| `ensure_customer(customer, pos_profile?)` | POST | SELL + profile | Link or create the customer on every business of the profile. One result per business (`state`: linked, created, choose, off, failed); repeating it does only what is missing. Likely duplicates are offered, never merged. |
+| `ensure_customer(customer, pos_profile?, transaction?)` | POST | SELL + profile | Link or create the customer: with `transaction`, on the businesses in that cart only (the customer must be the cart's); without, on every business of the profile. One result per business (`state`: linked, created, choose, unknown, creating, failed, unavailable, off, not_configured); repeating it does only what is missing. Likely duplicates are offered, never merged. See [customers.md](customers.md). |
 
 ## `api.checkout`
 

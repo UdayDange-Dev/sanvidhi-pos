@@ -83,6 +83,7 @@ def get_receipt(txn) -> dict:
 		"cashier": frappe.utils.get_fullname(txn.cashier) if txn.cashier else None,
 		"customer": txn.customer,
 		"customer_name": txn.customer_name or _("Walk-in customer"),
+		"customer_address": frappe.db.get_value("Customer", txn.customer, "spos_address") if txn.customer else None,
 		"businesses": businesses,
 		"pending": pending,
 		"totals_by_currency": totals,

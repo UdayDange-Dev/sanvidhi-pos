@@ -5,6 +5,8 @@
 
 import frappe
 
+from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
 from sanvidhi_pos.utils import payment_methods
 from sanvidhi_pos.utils.denominations import seed_defaults
 
@@ -22,8 +24,23 @@ def ensure_roles() -> None:
 			frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1}).insert(ignore_permissions=True)
 
 
+# The cashier's free-text address stays on the POS site's own Customer. It is never sent to a business site: ERPNext needs a
+# city and country for an Address, and the POS does not invent them.
+CUSTOM_FIELDS = {
+	"Customer": [{
+		"fieldname": "spos_address", "label": "Sanvidhi POS Address", "fieldtype": "Small Text", "insert_after": "customer_details",
+		"description": "Free-text address entered at the POS counter. Kept on this site only.", "translatable": 0,
+	}],
+}
+
+
+def ensure_custom_fields() -> None:
+	create_custom_fields(CUSTOM_FIELDS, ignore_validate=True, update=True)
+
+
 def after_install() -> None:
 	ensure_roles()
+	ensure_custom_fields()
 	seed_defaults()
 	payment_methods.rename_wire_transfer()
 	payment_methods.seed_defaults()
@@ -31,5 +48,6 @@ def after_install() -> None:
 
 def after_migrate() -> None:
 	ensure_roles()
+	ensure_custom_fields()
 	seed_defaults()
 	payment_methods.seed_defaults()

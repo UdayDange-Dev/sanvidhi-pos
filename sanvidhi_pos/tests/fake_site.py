@@ -185,8 +185,12 @@ class FakeSite:
 		return next((b["actual_qty"] for b in self.tables["Bin"] if b["item_code"] == code), 0.0)
 
 	def add_customer(self, name: str, customer_name: str | None = None, **extra):
-		self.tables["Customer"].append({"name": name, "customer_name": customer_name or name, "disabled": 0,
+		self.tables["Customer"].append({"name": name, "customer_name": customer_name or name, "disabled": extra.get("disabled", 0),
 			"mobile_no": extra.get("mobile_no"), "email_id": extra.get("email_id")})
+
+	def created_customers(self) -> list[dict]:
+		"""Customers the POS created on this site (seeded ones are not counted)."""
+		return [c for c in self.tables["Customer"] if c["name"].startswith("CUST-") and c["name"][5:].isdigit()]
 
 	def fail(self, method: str, *modes: str):
 		"""Queue failures for a method: 'error500', 'error417', 'timeout' (before effect),
@@ -346,8 +350,12 @@ class FakeSite:
 			raise RemoteError(403, f"No permission to create {doctype}", "frappe.exceptions.PermissionError")
 		if doctype == "Customer":
 			self.customer_seq += 1
+			if not doc.get("customer_name") or not doc.get("customer_type"):
+				raise RemoteError(417, "Customer Name and Customer Type are required")
 			row = {"name": f"CUST-{self.customer_seq:04d}", "customer_name": doc["customer_name"], "disabled": 0,
-				"mobile_no": doc.get("mobile_no"), "email_id": doc.get("email_id")}
+				"mobile_no": doc.get("mobile_no"), "email_id": doc.get("email_id"), "customer_type": doc.get("customer_type"),
+				"customer_group": doc.get("customer_group"), "territory": doc.get("territory"),
+				"address": doc.get("address") or doc.get("customer_primary_address")}
 			self.tables["Customer"].append(row)
 			return copy.deepcopy(row)
 		if doctype == "Sales Invoice":

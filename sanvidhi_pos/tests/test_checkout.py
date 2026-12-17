@@ -176,7 +176,12 @@ class TestCheckout(SanvidhiTestCase):
 		self.assertFalse(preview["ready"])
 		errors = {s["site_connection"]: s["error"] for s in preview["sites"]}
 		self.assertIsNone(errors[ASFSL])
-		self.assertIn("not linked", errors[SAI])
+		# Checkout tried to set the customer up on SAI: a customer there has the same name and no mobile number, so a
+		# person must confirm who it is. SAI gets no draft; ASFSL is not held up.
+		self.assertIn("Please confirm who it is", errors[SAI])
+		self.assertEqual({s["site_connection"]: s["error_type"] for s in preview["sites"]}[SAI], "Customer")
+		self.assertEqual(self.sai.invoices(), [])
+		self.assertEqual(frappe.db.get_value("Sanvidhi Customer Mapping", {"customer": self.customer, "site_connection": SAI}, "status"), "Needs Verification")
 
 	def test_back_to_cart_and_cancel_remove_drafts(self):
 		txn = self.mixed_cart()
