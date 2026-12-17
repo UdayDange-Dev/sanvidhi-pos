@@ -20,6 +20,10 @@
   "remote_customer",
   "sb_totals",
   "currency",
+  "gross_total",
+  "item_discount_total",
+  "eligible_total",
+  "bill_discount_amount",
   "net_total",
   "total_taxes",
   "cb_tot",
@@ -127,6 +131,35 @@
    "fieldtype": "Data",
    "label": "Currency",
    "read_only": 1
+  },
+  {
+   "fieldname": "gross_total",
+   "fieldtype": "Currency",
+   "label": "Original Subtotal",
+   "read_only": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "item_discount_total",
+   "fieldtype": "Currency",
+   "label": "Item Discounts",
+   "read_only": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "eligible_total",
+   "fieldtype": "Currency",
+   "label": "Subtotal after Item Discounts",
+   "read_only": 1,
+   "options": "currency",
+   "description": "Net total before the bill discount: what the bill discount is shared on."
+  },
+  {
+   "fieldname": "bill_discount_amount",
+   "fieldtype": "Currency",
+   "label": "Bill Discount",
+   "read_only": 1,
+   "options": "currency"
   },
   {
    "fieldname": "net_total",
@@ -256,7 +289,7 @@
  "index_web_pages_for_search": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-14 15:00:00.000000",
+ "modified": "2026-12-17 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi Invoice Batch",

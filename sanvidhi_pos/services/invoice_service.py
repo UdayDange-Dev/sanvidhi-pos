@@ -22,6 +22,7 @@ from frappe.utils import add_to_date, flt, now_datetime
 from sanvidhi_pos.integrations import remote_invoice_service as remote
 from sanvidhi_pos.integrations.erpnext_site_client import SiteClient
 from sanvidhi_pos.integrations.site_registry import get_connection
+from sanvidhi_pos.services import discount_service
 from sanvidhi_pos.utils.audit import log_operation
 from sanvidhi_pos.utils.db import commit
 from sanvidhi_pos.utils.exceptions import InvalidStateError, RemoteSiteError, RemoteValidationError, SanvidhiPOSError
@@ -119,7 +120,8 @@ def create_draft_for_batch(client: SiteClient, conn, batch, txn) -> dict:
 		# While the sale still has a due, the credit note lowers that due instead of standing on its own.
 		original = frappe.get_doc("Sanvidhi POS Transaction", txn.return_against)
 		has_due = any(b["remaining"] > 0.005 for b in sale_balances(original) if b["site_connection"] == conn.name)
-		payload = remote.build_return_payload(client, conn, batch, lines, txn.name, reduce_original=has_due)
+		payload = remote.build_return_payload(client, conn, batch, lines, txn.name, reduce_original=has_due,
+			bill_discount=return_bill_discount(txn, conn.name))
 		operation = "Return Draft"
 	else:
 		payload = remote.build_sale_payload(conn, batch, items, txn.name)
@@ -127,9 +129,23 @@ def create_draft_for_batch(client: SiteClient, conn, batch, txn) -> dict:
 	return remote.create_draft(client, payload, operation=operation)
 
 
+def return_bill_discount(txn, site: str):
+	"""The bill discount the returned lines take back, or None if their sale had no POS bill discount on this site."""
+	original = batch_name(txn.return_against, site)
+	if not flt(frappe.db.get_value(BATCH, original, "bill_discount_amount")):
+		return None
+	shares = discount_service.return_shares(site_items(txn, site))
+	return sum(shares.values())
+
+
 def apply_remote_doc(batch, doc: dict, txn=None) -> dict:
 	"""Copy the site's own figures onto the batch and, if given, onto the transaction lines."""
 	summary = remote.summarize(doc)
+	items = summary["items"]
+	batch.gross_total = flt(sum(flt(flt(i.get("price_list_rate")) * flt(i.get("qty")), 2) for i in items), 2)
+	batch.item_discount_total = flt(batch.gross_total - flt(summary.get("total")), 2)
+	batch.bill_discount_amount = flt(summary.get("discount_amount"), 2)
+	batch.eligible_total = flt(flt(summary["net_total"]) + (batch.bill_discount_amount if summary.get("apply_discount_on") == "Net Total" else 0), 2)
 	batch.remote_invoice = summary["name"]
 	batch.remote_docstatus = summary["docstatus"]
 	batch.currency = summary["currency"]
@@ -164,6 +180,10 @@ def _apply_line_figures(batch, txn, remote_items: list[dict]) -> None:
 		values = {
 			"remote_rate": flt(ritem.get("rate")) if ritem else None,
 			"remote_amount": flt(ritem.get("amount")) if ritem else None,
+			"remote_price_list_rate": flt(ritem.get("price_list_rate")) if ritem else None,
+			"remote_discount_amount": flt(ritem.get("discount_amount")) if ritem else None,
+			"remote_bill_discount": flt(ritem.get("distributed_discount_amount")) if ritem else None,
+			"remote_net_amount": flt(ritem.get("net_amount")) if ritem else None,
 			"invoice_batch": batch.name,
 		}
 		if batch.batch_type == "Sale" and ritem:
@@ -206,11 +226,14 @@ def _submit_claimed(batch) -> None:
 	try:
 		conn = get_connection(batch.site_connection, purpose="invoice")
 		client = SiteClient(conn, transaction=txn.name, batch=batch.name)
+		expected_bill = flt(batch.bill_discount_amount)  # the share the cashier confirmed
 		doc = reconcile(client, conn, batch)
 		if doc is None:
 			# The draft is gone (deleted on the site or expired). Recreate it from the transaction;
 			# it is submitted below only if its total equals what the cashier confirmed.
 			doc = create_draft_for_batch(client, conn, batch, txn)
+			if batch.batch_type == "Sale" and expected_bill:
+				doc = remote.set_bill_discount(client, doc.get("name"), discount_service.bill_fields(expected_bill))
 
 		docstatus = int(doc.get("docstatus") or 0)
 		if docstatus == 2:
@@ -224,6 +247,14 @@ def _submit_claimed(batch) -> None:
 					_("The invoice total on {0} is now {1}, but the cashier confirmed {2}. Review the transaction before retrying.").format(
 						conn.site_name, flt(doc.get("grand_total")), flt(confirmed)), retryable=False)
 				return
+			if batch.batch_type == "Sale":
+				summary = apply_remote_doc(batch, doc, txn)
+				try:
+					discount_service.verify_sale(conn.site_name, site_items(txn, batch.site_connection), summary["items"],
+						summary["discount_amount"], expected_bill)
+				except SanvidhiPOSError as e:
+					_fail(batch, conn, "Discount Changed", str(e), retryable=False)
+					return
 			doc = remote.submit(client, doc, operation="Return Submit" if batch.batch_type == "Return" else "Invoice Submit")
 
 		apply_remote_doc(batch, doc, txn)

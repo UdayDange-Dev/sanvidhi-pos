@@ -22,7 +22,7 @@ Invoice batch (one per business site):
 ## Step by step
 
 ### 1. Cart (`save_cart`)
-The browser sends only `{site_connection, item_code, qty, uom, discount_percentage}` per line.
+The browser sends only `{site_connection, item_code, qty, uom, discount_type, discount_value, discount_reason}` per line and the bill discount `{discount_type, discount_value, reason}`; the server works out every discount amount ([discounts.md](discounts.md)).
 The server rejects lines whose site is not on the profile, disabled, or has invoicing switched off; items not
 in that site's product cache; non-positive or non-numeric quantities; discounts above the profile's maximum.
 Displayed prices come from the cache and are marked as estimates. The cart is a Draft transaction, so it can
@@ -34,7 +34,9 @@ For every site in the cart:
 1. Resolve the customer for that site (mapping or the site's walk-in customer). Missing mapping → stop with
    *"link or create the customer first"*.
 2. Create a **draft** Sales Invoice there with company, customer, warehouse, price list, tax template,
-   `update_stock`, items (code, qty, uom, discount %) and the marker `[SPOS:<key>]` in `remarks`.
+   `update_stock`, items (code, qty, uom, item discount) and the marker `[SPOS:<key>]` in `remarks`. Once every
+   site has its draft, the bill discount is shared on their net totals and set on each draft (`frappe.client.set_value`),
+   and each site's applied discounts are checked; a difference blocks the preview.
    No rates are sent: ERPNext prices it with its price list, pricing rules, taxes and GST, and validates it.
 3. Read the site's own result: per-line rates and amounts, taxes, net, grand and rounded totals, currency.
 4. Check stock of stock items in the configured warehouse.

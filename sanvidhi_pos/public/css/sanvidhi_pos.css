@@ -441,3 +441,22 @@ div.spos-count { container-type: inline-size; }
 	.spos-count-step { width: 44px; height: 44px; }
 	.spos-count-dialog .modal-dialog { margin: 6px; }
 }
+
+/* Discounts: line chip, struck-through original value, bill discount row, per-business summary in the review. */
+.spos-hide { display: none !important; }
+.spos-disc-chip { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: var(--spos-radius-sm, 6px); font-size: 12px; font-weight: 600;
+	white-space: nowrap; background: var(--bg-green, var(--green-50)); color: var(--green-700); }
+.spos-was { color: var(--text-muted); font-size: 12px; font-weight: 400; text-decoration: line-through; }
+.spos-totals > .spos-bill-row { align-items: center; gap: 8px; flex-wrap: wrap; }
+.spos-bill-disc { font-size: var(--text-sm); text-align: right; }
+.spos-disc-preview { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin-top: 8px; padding: 8px 10px; font-size: var(--text-sm);
+	border: 1px solid var(--border-color); border-radius: var(--spos-radius-sm, 6px); }
+.spos-disc-preview b { text-align: right; }
+.spos-preview-sum { margin: 8px 0 0 auto; max-width: 360px; font-size: var(--text-sm); }
+.spos-preview-sum > div { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; }
+.spos-preview-sum > .spos-strong { font-weight: 700; border-top: 1px solid var(--border-color); margin-top: 4px; padding-top: 6px; }
+.spos-preview-disc { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 18px; margin-top: 10px; font-size: var(--text-sm); }
+@media (max-width: 767px) {
+	.spos-preview-sum { max-width: none; }
+	.spos-preview-disc { justify-content: flex-start; }
+}

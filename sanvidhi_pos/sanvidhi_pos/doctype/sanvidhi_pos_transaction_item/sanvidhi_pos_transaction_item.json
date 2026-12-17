@@ -16,8 +16,17 @@
   "cb_i",
   "estimated_rate",
   "discount_percentage",
+  "discount_type",
+  "discount_value",
+  "discount_amount",
+  "line_discount",
+  "discount_reason",
   "remote_rate",
   "remote_amount",
+  "remote_price_list_rate",
+  "remote_discount_amount",
+  "remote_bill_discount",
+  "remote_net_amount",
   "sb_trace",
   "company",
   "warehouse",
@@ -25,10 +34,10 @@
   "stock_qty_at_add",
   "cb_trace",
   "product",
-  "invoice_batch",
   "remote_item_row",
   "original_item",
-  "returned_qty"
+  "returned_qty",
+  "invoice_batch"
  ],
  "fields": [
   {
@@ -94,6 +103,39 @@
    "read_only": 1
   },
   {
+   "fieldname": "discount_type",
+   "fieldtype": "Select",
+   "label": "Discount Type",
+   "read_only": 1,
+   "options": "\nPercentage\nAmount"
+  },
+  {
+   "fieldname": "discount_value",
+   "fieldtype": "Float",
+   "label": "Discount Entered",
+   "read_only": 1,
+   "description": "Percentage, or rupees off the whole line, as the cashier entered it."
+  },
+  {
+   "fieldname": "discount_amount",
+   "fieldtype": "Currency",
+   "label": "Discount per Unit",
+   "read_only": 1,
+   "description": "Sent to the business site as the item's discount amount (fixed discounts)."
+  },
+  {
+   "fieldname": "line_discount",
+   "fieldtype": "Currency",
+   "label": "Line Discount (estimate)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "discount_reason",
+   "fieldtype": "Data",
+   "label": "Discount Reason",
+   "read_only": 1
+  },
+  {
    "fieldname": "remote_rate",
    "fieldtype": "Currency",
    "in_list_view": 1,
@@ -105,6 +147,31 @@
    "fieldtype": "Currency",
    "in_list_view": 1,
    "label": "Amount (Business Site)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "remote_price_list_rate",
+   "fieldtype": "Currency",
+   "label": "Site Price List Rate",
+   "read_only": 1
+  },
+  {
+   "fieldname": "remote_discount_amount",
+   "fieldtype": "Currency",
+   "label": "Site Discount per Unit",
+   "read_only": 1
+  },
+  {
+   "fieldname": "remote_bill_discount",
+   "fieldtype": "Currency",
+   "label": "Site Bill Discount Share",
+   "read_only": 1,
+   "description": "The part of the bill discount the business site put on this line."
+  },
+  {
+   "fieldname": "remote_net_amount",
+   "fieldtype": "Currency",
+   "label": "Site Net Amount",
    "read_only": 1
   },
   {
@@ -180,7 +247,7 @@
  "istable": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-14 00:02:27.421557",
+ "modified": "2026-12-17 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS Transaction Item",

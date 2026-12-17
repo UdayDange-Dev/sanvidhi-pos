@@ -15,7 +15,8 @@ business's own ERPNext site**, through its REST API, and the customer gets one c
 - **Products** — items, prices, stock, barcodes and images are synchronised from every site into a search
   cache. Each product keeps its source site, so the same item code on two sites is two products.
 - **POS Counter** — touch-friendly Desk page: search, barcode scanning, category and business filters, one
-  cart grouped by business, quantity/UOM/discount, hold and restore carts, keyboard shortcuts.
+  cart grouped by business, quantity/UOM, item and whole-bill discounts (no approval step, server-checked; see
+  [docs/discounts.md](docs/discounts.md)), hold and restore carts, keyboard shortcuts.
 - **Customers** — local customers linked explicitly to customers on each site. Never merged or duplicated
   automatically.
 - **Checkout** — two phases. *Prepare* asks each site to draft and price its own invoice (prices, pricing rules,

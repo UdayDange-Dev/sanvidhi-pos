@@ -208,8 +208,8 @@ correction marks the old rows *Reversed* and adds new ones. Credentials stay on 
   remembered as separate. A Payment Entry that is entered late but dated earlier is still asked about.
 - If an invoice never succeeds, its money stays recorded and waiting. Refunding it is a manual decision.
 - ERPNext may refuse an entry for an invoice whose payment terms template allocates by term. It then shows as *Failed*.
-- Whole-bill discounts and promotions are those of each business's ERPNext and the item discount of the POS. A
-  discount shared across businesses is not implemented.
+- Discounts are not payments. Item and whole-bill discounts are applied on the invoices before payment; payments
+  are shared on the discounted invoice totals the businesses calculated. See [discounts.md](discounts.md).
 - Settlement between businesses is not implemented.
 
 ## 17. Money entered on the business site

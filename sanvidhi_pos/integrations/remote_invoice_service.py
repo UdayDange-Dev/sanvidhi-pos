@@ -16,7 +16,12 @@ LOOKUP_FIELDS = ["name", "docstatus", "grand_total", "is_return", "remarks", "co
 
 
 def build_sale_payload(conn, batch, items, transaction_name: str) -> dict:
-	"""Draft Sales Invoice for one site. Only item identity, quantity and discount input are sent."""
+	"""Draft Sales Invoice for one site. Only item identity, quantity and discount input are sent.
+
+	An item discount is ERPNext's own `discount_percentage` or per-unit `discount_amount`; the site keeps its price list
+	rate and works out rate, amount, taxes and totals. The bill discount is set afterwards (set_bill_discount), once
+	every site's net total is known.
+	"""
 	payload = {
 		"doctype": DOCTYPE,
 		"company": conn.company,
@@ -37,20 +42,26 @@ def build_sale_payload(conn, batch, items, transaction_name: str) -> dict:
 			"uom": row.uom,
 			"warehouse": conn.default_warehouse,
 		}
-		if row.discount_percentage:
+		if row.discount_type == "Amount" and row.discount_amount:
+			# Both fields, so a percentage from elsewhere cannot replace the amount the cashier gave.
+			line["discount_percentage"] = 0
+			line["discount_amount"] = row.discount_amount
+		elif row.discount_percentage:
 			line["discount_percentage"] = row.discount_percentage
 		payload["items"].append(line)
 	return payload
 
 
 def build_return_payload(client: SiteClient, conn, batch, lines: list[dict], transaction_name: str,
-	reduce_original: bool = False) -> dict:
+	reduce_original: bool = False, bill_discount=None) -> dict:
 	"""Credit note against the original invoice, produced by ERPNext's own `make_sales_return`.
 
 	`lines` holds {"remote_item_row": <original Sales Invoice Item name>, "qty": <positive qty>}.
 	Rows not being returned are dropped, quantities are set (negative), everything else is ERPNext's.
 	reduce_original: apply the credit to the original invoice's outstanding amount. ERPNext keeps it on the credit
 	note anyway if it is more than that.
+	bill_discount: the returned lines' share of the original bill discount (positive). ERPNext would copy the whole
+	discount onto every return, even a partial one; None leaves ERPNext's value (a sale without a POS bill discount).
 	"""
 	doc = client.call(
 		"erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return",
@@ -72,6 +83,10 @@ def build_return_payload(client: SiteClient, conn, batch, lines: list[dict], tra
 	doc.pop("payments", None)
 	if reduce_original:
 		doc["update_outstanding_for_self"] = 0
+	if bill_discount is not None:
+		doc["apply_discount_on"] = "Net Total"
+		doc["additional_discount_percentage"] = 0
+		doc["discount_amount"] = -abs(float(bill_discount))
 	return doc
 
 
@@ -98,6 +113,12 @@ def create_draft(client: SiteClient, payload: dict, operation: str = "Invoice Dr
 	return client.insert(payload, operation=operation)
 
 
+def set_bill_discount(client: SiteClient, name: str, fields: dict) -> dict:
+	"""Put the bill discount on a draft; the site recalculates its taxes and totals on save."""
+	return client.call("frappe.client.set_value", operation="Invoice Discount", log_success=True,
+		doctype=DOCTYPE, name=name, fieldname=fields)
+
+
 def submit(client: SiteClient, doc: dict, operation: str = "Invoice Submit") -> dict:
 	return client.submit(doc, operation=operation)
 
@@ -112,7 +133,10 @@ def summarize(doc: dict) -> dict:
 		"name": doc.get("name"),
 		"docstatus": int(doc.get("docstatus") or 0),
 		"currency": doc.get("currency"),
+		"total": doc.get("total"),
 		"net_total": doc.get("net_total"),
+		"discount_amount": doc.get("discount_amount"),
+		"apply_discount_on": doc.get("apply_discount_on"),
 		"total_taxes": doc.get("total_taxes_and_charges"),
 		"grand_total": doc.get("grand_total"),
 		"rounded_total": doc.get("rounded_total"),
@@ -121,6 +145,9 @@ def summarize(doc: dict) -> dict:
 		"taxes": [
 			{
 				"description": t.get("description"),
+				"account_head": t.get("account_head"),
+				"gst_tax_type": t.get("gst_tax_type"),
+				"included_in_print_rate": t.get("included_in_print_rate"),
 				"rate": t.get("rate"),
 				"tax_amount": t.get("tax_amount_after_discount_amount", t.get("tax_amount")),
 			}
@@ -134,8 +161,14 @@ def summarize(doc: dict) -> dict:
 				"item_name": i.get("item_name"),
 				"qty": i.get("qty"),
 				"uom": i.get("uom"),
+				"price_list_rate": i.get("price_list_rate"),
+				"discount_percentage": i.get("discount_percentage"),
+				"discount_amount": i.get("discount_amount"),
 				"rate": i.get("rate"),
 				"amount": i.get("amount"),
+				"net_amount": i.get("net_amount"),
+				"distributed_discount_amount": i.get("distributed_discount_amount"),
+				"pricing_rules": i.get("pricing_rules"),
 				"sales_invoice_item": i.get("sales_invoice_item"),
 			}
 			for i in sorted(doc.get("items") or [], key=lambda r: r.get("idx") or 0)
