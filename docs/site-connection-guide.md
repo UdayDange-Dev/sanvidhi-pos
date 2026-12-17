@@ -16,7 +16,7 @@ Create one user just for Sanvidhi POS. Do not use Administrator or a person's ac
 | Read items, barcodes, UOMs | Item | Sales User / Stock User |
 | Read stock levels | Bin | Sales User / Stock User |
 | Read customers | Customer | Sales User / Stock User / Accounts User |
-| Create customers (only if enabled on the connection) | Customer | Sales User (read, write, create) |
+| Create customers (only if enabled on the connection) | Customer, Contact (ERPNext makes the primary Contact from the mobile number) | Sales User (read, write, create) |
 | Create, submit and read Sales Invoices and returns | Sales Invoice | Accounts User (no cancel) |
 | **Read selling prices** | **Item Price** | **None of the above** — see below |
 | **Delete its own unconfirmed draft invoices** (abandoned previews) | **Sales Invoice** | **None of the above** — see below |
@@ -65,7 +65,7 @@ Open **Sanvidhi POS → Site Connections → New**.
 | Base URL | `https://erp.example.com` — scheme and host (and port) only. No path, query, user info or fragment. |
 | API Key / API Secret | Stored encrypted. Never shown again, never sent to the browser, never logged. |
 | Company, Default Warehouse, Selling Price List | Names exactly as on the business site. Verified by the test. |
-| Walk-in Customer, Customer Group, Territory | Used for walk-in sales and for creating customers there. |
+| Walk-in Customer, Customer Group, Territory | Walk-in Customer: used when no customer is selected; without one, walk-in sales are blocked on this business only. Customer Group and Territory: given to every customer the POS creates there; without both, customers are not created (*Not configured*), nothing is guessed. See [customers.md](customers.md). |
 | Sales Taxes and Charges Template | Optional. Passed to ERPNext, which applies it. |
 | Update Stock on Invoice | On: the Sales Invoice reduces stock directly (no Delivery Note). |
 | Product Sync / Customer Lookup / Invoice Creation | Feature switches. Invoice creation off = items are visible but cannot be sold. |

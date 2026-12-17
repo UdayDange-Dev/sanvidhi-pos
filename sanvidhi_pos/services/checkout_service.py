@@ -30,6 +30,7 @@ from sanvidhi_pos.integrations.erpnext_site_client import SiteClient
 from sanvidhi_pos.integrations.site_registry import get_connection, site_names_map
 from sanvidhi_pos.integrations import remote_invoice_service as remote
 from sanvidhi_pos.services import balance_service, counter_service, discount_service, invoice_service, payment_service, posting_service, scheme_service
+from sanvidhi_pos.services import customer_service
 from sanvidhi_pos.services.customer_service import resolve_remote_customer
 from sanvidhi_pos.services.product_service import live_stock
 from sanvidhi_pos.utils.audit import log_operation
@@ -82,6 +83,8 @@ def prepare(transaction: str) -> dict:
 		if batch.site_connection not in groups and batch.status != "Submitted":
 			invoice_service.discard_batch(batch.name)
 
+	if kind == "Sale" and txn.customer:
+		_resolve_customer(txn, list(groups))
 	for site, rows in groups.items():
 		_prepare_site(txn, site, rows, kind)
 	if kind == "Sale":
@@ -115,6 +118,8 @@ def _prepare_site(txn, site: str, rows: list, kind: str) -> None:
 
 		if kind == "Sale":
 			batch.remote_customer = resolve_remote_customer(txn.customer, conn)
+			if not txn.customer:
+				customer_service.verify_walk_in(client, conn)
 			_check_stock(client, conn, rows)
 		else:
 			from sanvidhi_pos.services.return_service import refuse_unposted
@@ -157,6 +162,17 @@ def _prepare_site(txn, site: str, rows: list, kind: str) -> None:
 		if batch is not None:
 			batch.save(ignore_permissions=True)
 			commit()
+
+
+def _resolve_customer(txn, sites: list[str]) -> None:
+	"""Find or create the cart's customer on exactly the businesses in the cart. What is not resolved is reported
+	per business by resolve_remote_customer: that business gets no draft, the others go on."""
+	from sanvidhi_pos.utils.locks import TransactionBusyError
+
+	try:
+		customer_service.ensure_everywhere(txn.customer, sites)
+	except (TransactionBusyError, SanvidhiPOSError) as e:
+		log_operation("Customer Mapping", "Failed", transaction=txn.name, message=str(e))
 
 
 def _verify_return_discount(conn, summary: dict, expected) -> None:
@@ -289,6 +305,7 @@ def build_preview(txn) -> dict:
 			"rounded_total": b.rounded_total,
 			"taxes": frappe.parse_json(b.taxes_json or "[]"),
 			"error": b.last_error if b.status != "Draft Created" else None,
+			"error_type": b.error_type if b.status != "Draft Created" else None,
 			"items": [{"item_code": r.item_code, "item_name": r.item_name, "qty": r.qty, "uom": r.uom,
 				"discount_type": r.discount_type, "discount_value": r.discount_value, "discount_percentage": r.discount_percentage,
 				"price_list_rate": r.remote_price_list_rate, "rate": r.remote_rate, "amount": r.remote_amount,

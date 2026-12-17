@@ -11,11 +11,18 @@
   "customer",
   "site_connection",
   "enabled",
+  "status",
+  "mobile_normalized",
   "cb_m",
   "remote_customer",
   "remote_customer_name",
   "mapping_source",
-  "verified_on"
+  "verified_on",
+  "sb_resolution",
+  "last_attempt_on",
+  "attempts",
+  "cb_r",
+  "last_error"
  ],
  "fields": [
   {
@@ -43,6 +50,24 @@
    "label": "Enabled"
   },
   {
+   "default": "Linked",
+   "description": "Only a Linked mapping with a customer ID is used on an invoice.",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Linked\nCreating\nOutcome Unknown\nFailed\nNeeds Verification",
+   "read_only": 1
+  },
+  {
+   "description": "Mobile number used for matching, e.g. 919876543210.",
+   "fieldname": "mobile_normalized",
+   "fieldtype": "Data",
+   "label": "Mobile (normalised)",
+   "read_only": 1
+  },
+  {
    "fieldname": "cb_m",
    "fieldtype": "Column Break"
   },
@@ -51,8 +76,7 @@
    "fieldname": "remote_customer",
    "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Remote Customer",
-   "reqd": 1
+   "label": "Remote Customer"
   },
   {
    "fieldname": "remote_customer_name",
@@ -73,13 +97,42 @@
    "fieldtype": "Datetime",
    "label": "Verified On",
    "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "sb_resolution",
+   "fieldtype": "Section Break",
+   "label": "Resolution"
+  },
+  {
+   "fieldname": "last_attempt_on",
+   "fieldtype": "Datetime",
+   "label": "Last Attempt On",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "attempts",
+   "fieldtype": "Int",
+   "label": "Attempts",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_r",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "last_error",
+   "fieldtype": "Small Text",
+   "label": "Last Error",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-13 23:57:10.518952",
+ "modified": "2026-12-17 23:10:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi Customer Mapping",

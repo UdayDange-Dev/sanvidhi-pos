@@ -457,7 +457,8 @@ class TestCustomerEverywhere(DueTestCase):
 	def test_partial_failure_and_retry(self):
 		customer = self.new_customer()
 		self.sai.fail("frappe.client.insert", "error500")
-		self.assertEqual(self.states(customer), ("created", "failed"))
+		# A 5xx may or may not have created it: Outcome Unknown, and the retry searches before it creates.
+		self.assertEqual(self.states(customer), ("created", "unknown"))
 		self.assertEqual(self.states(customer), ("linked", "created"))
 		self.assertEqual(self.states(customer), ("linked", "linked"))
 		for site in (self.asfsl, self.sai):
@@ -466,15 +467,19 @@ class TestCustomerEverywhere(DueTestCase):
 	def test_lost_answer_does_not_duplicate(self):
 		customer = self.new_customer()
 		self.sai.fail("frappe.client.insert", "timeout_after")
-		self.assertEqual(self.states(customer)[1], "failed")
+		self.assertEqual(self.states(customer)[1], "unknown")
+		# The retry finds the customer the lost answer created (same mobile number and name) and links it.
 		row = self.ensure(customer)[SAI]
-		self.assertEqual((row["state"], len(row["candidates"])), ("choose", 1))  # found, linked only by a person
+		self.assertEqual(row["state"], "linked")
+		self.assertEqual(len([c for c in self.sai.tables["Customer"] if c["customer_name"] == "SPOS Fresh Customer"]), 1)
 
 	def test_same_name_is_never_merged(self):
 		self.sai.add_customer("CUST-X", "SPOS Fresh Customer")
 		customer = self.new_customer()
 		self.assertEqual(self.states(customer), ("created", "choose"))
-		self.assertFalse(frappe.db.exists("Sanvidhi Customer Mapping", {"customer": customer, "site_connection": SAI}))
+		# Recorded as Needs Verification, never as a link.
+		self.assertEqual(frappe.db.get_value("Sanvidhi Customer Mapping", {"customer": customer, "site_connection": SAI}, "status"), "Needs Verification")
+		self.assertFalse(frappe.db.exists("Sanvidhi Customer Mapping", {"customer": customer, "site_connection": SAI, "status": "Linked"}))
 
 	def test_not_allowed_and_permissions(self):
 		frappe.db.set_value("Sanvidhi Site Connection", SAI, "allow_customer_creation", 0)

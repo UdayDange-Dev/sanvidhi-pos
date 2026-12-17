@@ -1,15 +1,17 @@
 # Copyright (c) 2026, AGRI SMART FARM SOLUTIONS LLP and contributors
 # For license information, please see license.txt
 
-"""Customer selection and cross-site mapping."""
+"""Customer selection and cross-site mapping. The businesses a customer is set up on are taken from the server:
+the cart (prepare_customer, ensure_customer with a transaction) or the POS profile, never from the browser."""
 
 import frappe
 from frappe import _
+from frappe.rate_limiter import rate_limit
 
 from sanvidhi_pos.api import as_int, remote_errors
 from sanvidhi_pos.integrations.site_registry import get_enabled_sites
 from sanvidhi_pos.services import customer_service
-from sanvidhi_pos.utils.permissions import SELL_ROLES, VIEW_ROLES, is_manager, require_profile, require_roles
+from sanvidhi_pos.utils.permissions import SELL_ROLES, VIEW_ROLES, is_manager, require_profile, require_roles, require_transaction_access
 
 
 def _require_site_access(site_connection: str, pos_profile: str | None) -> None:
@@ -29,9 +31,90 @@ def search_customers(query: str | None = None, limit=20) -> list[dict]:
 
 
 @frappe.whitelist(methods=["POST"])
-def create_customer(customer_name: str, mobile_no: str | None = None, email_id: str | None = None) -> dict:
+@rate_limit(limit=30, seconds=60, user_based=True)
+def create_customer(customer_name: str, mobile_no: str | None = None, email_id: str | None = None, address: str | None = None) -> dict:
+	"""A new customer at the counter: name and mobile number required, address optional (kept on this site only)."""
 	require_roles(SELL_ROLES)
-	return customer_service.create_local_customer(customer_name, mobile_no, email_id)
+	return customer_service.create_local_customer(customer_name, mobile_no, email_id, address)
+
+
+def _profile_sites(pos_profile: str | None) -> list[str]:
+	if pos_profile:
+		return [row.site_connection for row in require_profile(pos_profile).sites]
+	if is_manager():
+		return [s.name for s in get_enabled_sites()]
+	frappe.throw(_("A POS profile is required."), frappe.PermissionError)
+
+
+def _cart(transaction: str):
+	txn = frappe.get_doc("Sanvidhi POS Transaction", transaction)
+	require_transaction_access(txn, write=True)
+	sites = list(dict.fromkeys(row.site_connection for row in txn.items if row.site_connection))
+	allowed = set(_profile_sites(txn.pos_profile))
+	if any(s not in allowed for s in sites):
+		frappe.throw(_("The cart has items from a business that is not part of its POS profile."), frappe.PermissionError)
+	return txn, sites
+
+
+@frappe.whitelist(methods=["GET"])
+@rate_limit(limit=120, seconds=60, user_based=True)
+def find_customers(query: str | None = None, pos_profile: str | None = None) -> dict:
+	"""One result per customer, from this site and the businesses of the profile, by name or mobile number."""
+	require_roles(SELL_ROLES)
+	return customer_service.find_customers(query, _profile_sites(pos_profile))
+
+
+@frappe.whitelist(methods=["POST"])
+@rate_limit(limit=30, seconds=60, user_based=True)
+def select_customer(sources, pos_profile: str | None = None) -> dict:
+	"""Choose a customer found only on businesses: returns this site's customer for them."""
+	require_roles(SELL_ROLES)
+	with remote_errors():
+		return customer_service.select_remote(customer_service.parse_sources(sources), set(_profile_sites(pos_profile)))
+
+
+@frappe.whitelist(methods=["POST"])
+@rate_limit(limit=60, seconds=60, user_based=True)
+def prepare_customer(transaction: str) -> dict:
+	"""Set up the cart's customer on exactly the businesses in the cart. Without a customer: each business's
+	walk-in customer must be configured. Safe to repeat: only what is missing is done."""
+	require_roles(SELL_ROLES)
+	txn, sites = _cart(transaction)
+	if not sites:
+		return {"customer": txn.customer, "ready": True, "rows": []}
+	if not txn.customer:
+		names = customer_service.site_names_map(sites)
+		rows = []
+		for site in sites:
+			configured = bool(frappe.db.get_value("Sanvidhi Site Connection", site, "walk_in_customer"))
+			rows.append({"site_connection": site, "site_name": names.get(site, site), "state": "walk_in" if configured else "not_configured",
+				"message": None if configured else _("{0} has no walk-in customer configured. Ask a manager, or choose a customer.").format(names.get(site, site)),
+				"candidates": [], "remote_customer": None, "detail": None})
+		return {"customer": None, "ready": all(r["state"] == "walk_in" for r in rows), "rows": rows}
+	rows = customer_service.ensure_everywhere(txn.customer, sites)
+	if not is_manager():
+		for r in rows:
+			r.pop("detail", None)
+			r.pop("remote_customer", None)
+	return {"customer": txn.customer, "ready": all(r["state"] in ("linked", "created") for r in rows), "rows": rows}
+
+
+@frappe.whitelist(methods=["POST"])
+@rate_limit(limit=30, seconds=60, user_based=True)
+def resolve_customer_match(transaction: str, site_connection: str, choice: str) -> dict:
+	"""A person confirms who the cart's customer is on one business: one of the candidates, or "__new__"."""
+	require_roles(SELL_ROLES)
+	txn, sites = _cart(transaction)
+	if not txn.customer:
+		frappe.throw(_("Choose a customer first."))
+	if site_connection not in sites:
+		frappe.throw(_("{0} has no items in this cart.").format(site_connection), frappe.PermissionError)
+	with remote_errors():
+		row = customer_service.decide(txn.customer, site_connection, choice)
+	if not is_manager():
+		row.pop("detail", None)
+		row.pop("remote_customer", None)
+	return row
 
 
 @frappe.whitelist(methods=["GET"])
@@ -45,11 +128,14 @@ def get_customer_sites(customer: str, pos_profile: str | None = None) -> list[di
 		require_roles({"Sanvidhi POS Administrator", "Sanvidhi POS Manager", "System Manager", "Sanvidhi POS Auditor"})
 		sites = [s.name for s in get_enabled_sites()]
 	names = {s.name: s for s in get_enabled_sites(sites)}
+	manager = is_manager()
 	out = customer_service.get_mappings(customer, sites)
 	for row in out:
 		site = names.get(row["site_connection"])
 		row["site_name"] = site.site_name if site else row["site_connection"]
 		row["allow_customer_creation"] = bool(site and site.allow_customer_creation)
+		if not manager:
+			row["remote_customer"] = row["remote_customer_name"] = None  # a business's own references are for managers
 	return out
 
 
@@ -78,14 +164,15 @@ def create_remote_customer(customer: str, site_connection: str, pos_profile: str
 
 
 @frappe.whitelist(methods=["POST"])
-def ensure_customer(customer: str, pos_profile: str | None = None) -> list[dict]:
-	"""Create or link the customer on every business of the profile (managers without a profile: every enabled
-	business). Safe to repeat: only what is missing is done."""
+def ensure_customer(customer: str, pos_profile: str | None = None, transaction: str | None = None) -> list[dict]:
+	"""Create or link the customer. With a transaction: on the businesses in that cart only (what checkout uses).
+	Without: on every business of the profile (managers without a profile: every enabled business), for the
+	customer pages. Safe to repeat: only what is missing is done."""
 	require_roles(SELL_ROLES)
-	if pos_profile:
-		sites = [row.site_connection for row in require_profile(pos_profile).sites]
-	elif is_manager():
-		sites = [s.name for s in get_enabled_sites()]
+	if transaction:
+		txn, sites = _cart(transaction)
+		if txn.customer != customer:
+			frappe.throw(_("{0} is not the customer of this cart.").format(customer))
 	else:
-		frappe.throw(_("A POS profile is required."), frappe.PermissionError)
+		sites = _profile_sites(pos_profile)
 	return customer_service.ensure_everywhere(customer, sites)
