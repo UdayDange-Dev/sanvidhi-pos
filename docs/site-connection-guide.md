@@ -110,8 +110,9 @@ Plain `http://` is additionally accepted for trusted hosts only when
 ## Payment accounts (optional)
 
 After the connection works, *Actions → Set Payment Accounts* maps each payment method to a Mode of Payment and an
-account of this business. The integration user needs read access to **Account** and **Mode of Payment**
-(*Accounts User* has both).
+account of this business. The account must be that Mode of Payment's **default account for the company** on the
+business site (*Mode of Payment → Accounts*); set it there first. The integration user needs read access to **Account**
+and **Mode of Payment** (*Accounts User* has both).
 
 **Collecting dues** reads Customer, Sales Invoice and, for partly paid invoices, **Payment Entry** (read access, also while
 posting is off; *Journal Entry* only when one has to be confirmed). *Accounts User* has them. Without this access the

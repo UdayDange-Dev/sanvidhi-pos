@@ -419,10 +419,15 @@ def process(transaction: str) -> None:
 	for batch in invoice_service.batches_of(transaction):
 		if batch.status not in ("Submitted", "Discarded"):
 			invoice_service.submit_batch(batch.name)
-	finalize(transaction)
+	finalize(transaction, post_inline=True)
 
 
-def finalize(transaction: str) -> None:
+def finalize(transaction: str, post_inline: bool = False) -> None:
+	"""Record the result of the invoices, then post the payments of the businesses that issued theirs.
+
+	post_inline: post now, in this job, right after the invoices (the checkout's own processing). Otherwise the
+	posting is queued. Either way a payment is posted only against its submitted invoice, and the scheduler and a
+	manager's retry pick up whatever is left."""
 	txn = _lock_txn(transaction)
 	batches = invoice_service.batches_of(txn.name)
 	submitted = [b for b in batches if b.status == "Submitted"]
@@ -460,13 +465,48 @@ def finalize(transaction: str) -> None:
 		balance_service.refresh_due(txn.return_against)
 	log_operation("Checkout Finalised", "Info", transaction=txn.name, message=f"{txn.status}: {txn.invoice_references or '-'}")
 	commit()
-	posting_service.enqueue(TXN, txn.name)
 	frappe.publish_realtime("sanvidhi_pos_transaction", {"name": txn.name, "status": txn.status}, user=txn.cashier, after_commit=True)
+	if not post_inline:
+		posting_service.enqueue(TXN, txn.name)
+		return
+	try:
+		posting_service.post_all(TXN, txn.name)
+	except Exception:
+		# The invoices are recorded; a payment left half-way is found by the scheduler (Posting → Outcome Unknown →
+		# asked on the site before anything is repeated).
+		frappe.log_error(title="Sanvidhi POS: inline payment posting", reference_doctype=TXN, reference_name=txn.name)
+		log_operation("Payment Posting", "Failed", transaction=txn.name, message="Inline posting stopped; the scheduler continues it.")
+	commit()
+	frappe.publish_realtime("sanvidhi_pos_transaction", {"name": txn.name, "status": txn.status, "payments": True}, user=txn.cashier, after_commit=True)
+
+
+def _site_payments(txn, batches) -> tuple[dict, bool]:
+	"""Per business: what was paid with which method and where its Payment Entry stands; and whether a posting that
+	started with this checkout is still running. No posting errors: those are for managers (Invoice Recovery)."""
+	issued = {b.site_connection for b in batches if b.status == "Submitted"}
+	out: dict[str, list] = {}
+	pending = False
+	for p in txn.get("payments") or []:
+		if not p.intended_site or not payment_service.is_received(p):
+			continue
+		state = p.posting_status or payment_service.NOT_POSTED
+		if p.posting_due and p.intended_site in issued and (state == "Posting" or (state == payment_service.NOT_POSTED and not p.posting_attempts)):
+			pending = True
+		out.setdefault(p.intended_site, []).append({
+			"mode_of_payment": p.mode_of_payment,
+			"amount": p.amount,
+			"posting": state if p.posting_due or state != payment_service.NOT_POSTED else "Off",
+			"payment_entry": p.remote_payment_entry if state == posting_service.POSTED else None,
+		})
+	return out, pending
 
 
 def status_payload(txn) -> dict:
 	batches = invoice_service.batches_of(txn.name)
 	names = site_names_map({b.site_connection for b in batches})
+	balances = [] if txn.is_return or not batches else balance_service.sale_balances(txn)
+	by_site = {r["site_connection"]: r for r in balances}
+	payments, posting_pending = ({}, False) if txn.is_return else _site_payments(txn, batches)
 	return {
 		"transaction": txn.name,
 		"status": txn.status,
@@ -475,9 +515,10 @@ def status_payload(txn) -> dict:
 		"invoice_total": txn.invoice_total,
 		"currency": txn.currency,
 		"last_error": txn.last_error,
-		"balances": [] if txn.is_return or not batches else balance_service.sale_balances(txn),
+		"balances": balances,
 		"collected_amount": txn.collected_amount,
 		"due_amount": txn.due_amount,
+		"posting_pending": posting_pending,
 		"batches": [{
 			"batch": b.name,
 			"site_connection": b.site_connection,
@@ -490,6 +531,9 @@ def status_payload(txn) -> dict:
 			"error_type": b.error_type,
 			"last_error": b.last_error,
 			"attempts": b.attempts,
+			"collected": by_site.get(b.site_connection, {}).get("collected"),
+			"remaining_due": by_site.get(b.site_connection, {}).get("remaining"),
+			"payments": payments.get(b.site_connection, []),
 		} for b in batches],
 	}
 

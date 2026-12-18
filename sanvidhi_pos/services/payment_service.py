@@ -96,7 +96,8 @@ def payment_rows(doc) -> list[dict]:
 	"""Allocated payments as the browser shows them, one per tender, business and invoice."""
 	fields = ("name", "mode_of_payment", "amount", "reference_no", "intended_site", "recorded_by", "recorded_on", "counter_session", "is_cash",
 		"settled_by", "settled_on", "settlement_reference", "tender_no", "allocation_method", "outstanding_before", "outstanding_after",
-		"remote_invoice", "reversed_by", "reversed_on", "posting_due", "remote_payment_entry", "posting_attempts", "posting_error", "posted_on")
+		"remote_invoice", "reversed_by", "reversed_on", "posting_due", "remote_payment_entry", "posting_attempts", "posting_error", "posted_on",
+		"posting_verified_on", "remote_outstanding_after")
 	return [{**{k: p.get(k) for k in fields}, "status": status_label(p.status), "posting_status": p.posting_status or NOT_POSTED}
 		for p in doc.get("payments") or []]
 

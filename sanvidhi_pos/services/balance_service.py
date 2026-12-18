@@ -74,7 +74,7 @@ def allocation_status(batch_status: str, rows: list) -> str | None:
 		return None
 	if batch_status != "Submitted":
 		return "Recovery Required" if batch_status == "Failed" else "Pending"
-	if any(r.posting_status in ("Failed", "Outcome Unknown") for r in rows):
+	if any(r.posting_status in ("Failed", "Outcome Unknown", "Verification Failed") for r in rows):
 		return "Recovery Required"
 	if all(r.status == "Settled" for r in rows):
 		return "Reconciled"

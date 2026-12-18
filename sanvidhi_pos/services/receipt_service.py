@@ -63,6 +63,10 @@ def get_receipt(txn) -> dict:
 			"outstanding_amount": b.outstanding_amount,
 			"collected": balances.get(b.site_connection, {}).get("at_sale"),
 			"remaining_due": balances.get(b.site_connection, {}).get("remaining"),
+			# Only entries read back from the site and matched; a payment still being posted is not listed.
+			"payment_entries": [{"mode_of_payment": p.mode_of_payment, "amount": p.amount, "payment_entry": p.remote_payment_entry}
+				for p in txn.payments if p.intended_site == b.site_connection and payment_service.is_received(p)
+				and p.posting_status == "Posted" and p.remote_payment_entry] if b.status == "Submitted" else [],
 		}
 		(businesses if b.status == "Submitted" else pending).append(entry)
 

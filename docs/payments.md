@@ -36,7 +36,7 @@ Unpaid amounts are collected later on **Collect Dues**.
 | Failed | The attempt failed. Kept for reference, never counted. |
 | Reversed | Replaced by a correction, or its due collection was reversed. Never counted. |
 
-**ERPNext posting** (*Not Posted*, *Posting*, *Posted*, *Failed*, *Outcome Unknown*) says whether a Payment Entry exists
+**ERPNext posting** (*Not Posted*, *Posting*, *Posted*, *Failed*, *Outcome Unknown*, *Verification Failed*) says whether a Payment Entry exists
 on the business site. It is **off by default** for every connection and never changes the payment status. See
 [payment-allocation.md](payment-allocation.md#9-payment-entries-on-the-business-sites).
 

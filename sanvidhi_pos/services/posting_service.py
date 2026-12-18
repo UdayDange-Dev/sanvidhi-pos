@@ -8,13 +8,20 @@ recorded while the switch is on; payments recorded earlier are never posted.
 
 posting_status of a marked payment:
 
-    Not Posted ──claim──▶ Posting ──▶ Posted
-        ▲                    ├──▶ Failed           the site refused it: a manager decides
-        │                    └──▶ Outcome Unknown  no clear answer: the site is asked before anything is repeated
+    Not Posted ──claim──▶ Posting ──▶ Posted               read back from the site and matched
+        ▲                    ├──▶ Verification Failed  the entry exists but does not match: a manager reconciles
+        │                    ├──▶ Failed               the site refused it: a manager decides
+        │                    └──▶ Outcome Unknown      no clear answer: the site is asked before anything is repeated
         └── the site could not be reached before anything was sent
 
 Every attempt first looks for a Payment Entry with the payment's key in its remarks, so a repeated attempt finds
 the entry of an earlier one instead of creating a second. Claiming commits before the first remote call.
+
+After submitting, the entry and its invoice are read back: submitted, this company, customer, direction, method,
+account, currency, amount, one allocation to this invoice, the payment's key, and the invoice's outstanding amount
+lowered by exactly this payment. Only then is the payment Posted. A mismatch keeps the entry's number and becomes
+Verification Failed: nothing automatic touches it again, and a manager's retry only reads and checks it again
+(a new entry is created only after the manager cancelled the wrong one on the site).
 """
 
 import frappe
@@ -43,6 +50,9 @@ STUCK_AFTER_MINUTES = 15
 FIRST_ATTEMPT_AFTER_MINUTES = 3
 FIELDS = ("name", "parent", "parenttype", "mode_of_payment", "amount", "reference_no", "intended_site", "status", "recorded_on",
 	"remote_invoice", "idempotency_key", "posting_due", "posting_status", "posting_attempts", "last_posting_attempt", "remote_payment_entry")
+POSTED, VERIFICATION_FAILED = "Posted", "Verification Failed"
+#: A manager may start these again; Verification Failed is only read and checked again.
+MANUAL_STATES = ("Not Posted", "Outcome Unknown", "Failed", VERIFICATION_FAILED)
 
 
 def posting_sites(sites) -> set[str]:
@@ -96,12 +106,13 @@ def _claim(name: str, manual: bool):
 		return None
 	frappe.db.get_value(ref.parenttype, ref.parent, "name", for_update=True)
 	row = frappe.db.get_value(PAYMENT, name, FIELDS, as_dict=True, for_update=True)
-	allowed = ("Not Posted", "Outcome Unknown", "Failed") if manual else ("Not Posted", "Outcome Unknown")
+	allowed = MANUAL_STATES if manual else ("Not Posted", "Outcome Unknown")
 	waiting = row.posting_status == "Outcome Unknown" and row.last_posting_attempt \
 		and get_datetime(row.last_posting_attempt) > add_to_date(now_datetime(), seconds=-OUTCOME_WAIT_SECONDS)
 	if not row.posting_due or row.status in NOT_COUNTED or row.posting_status not in allowed or not row.remote_invoice or waiting:
 		commit()
 		return None
+	row.was = row.posting_status
 	_write(row, {"posting_status": "Posting", "posting_attempts": int(row.posting_attempts or 0) + 1, "last_posting_attempt": now_datetime(),
 		"posting_error": None})
 	return row
@@ -117,28 +128,43 @@ def post(name: str, manual: bool = False) -> str | None:
 		conn = get_connection(row.intended_site, purpose="payments")
 		client = SiteClient(conn, transaction=row.parent)
 		entry = _existing(client, conn, row, manual)
+		before = None  # the invoice's outstanding amount just before this attempt created the entry
 		if not entry:
-			payload = _build(client, conn, row)
+			payload, before = _build(client, conn, row)
 			sending = True
 			entry = remote.create(client, payload)
 		if int(entry.get("docstatus") or 0) == 0:
 			sending = True
 			entry = remote.submit(client, entry)
-		_write(row, {"posting_status": "Posted", "remote_payment_entry": entry["name"], "posted_on": now_datetime(), "posting_error": None})
-		log_operation("Payment Posted", "Success", site=conn.name, transaction=row.parent,
-			message=f"{row.mode_of_payment} {flt(row.amount)} -> {entry['name']} for {row.remote_invoice}")
+		problem, outstanding = _verify(client, conn, row, entry["name"], before)
+		now = now_datetime()
+		if problem:
+			_write(row, {"posting_status": VERIFICATION_FAILED, "remote_payment_entry": entry["name"], "posted_on": now, "posting_verified_on": None,
+				"remote_outstanding_after": outstanding, "posting_error": problem[:1000]})
+			log_operation("Payment Verification", "Failed", site=conn.name, transaction=row.parent, message=f"{entry['name']}: {problem}")
+		else:
+			_write(row, {"posting_status": POSTED, "remote_payment_entry": entry["name"], "posted_on": now, "posting_verified_on": now,
+				"remote_outstanding_after": outstanding, "posting_error": None})
+			log_operation("Payment Posted", "Success", site=conn.name, transaction=row.parent,
+				message=f"{row.mode_of_payment} {flt(row.amount)} -> {entry['name']} for {row.remote_invoice}, outstanding {outstanding}")
 	except RemoteSiteError as e:
 		if not e.retryable and not e.outcome_unknown:
 			state = "Failed"
 		else:  # after the request left, no answer is not a "no"
 			state = "Outcome Unknown" if sending else "Not Posted"
-		_failed(row, state, str(e))
+		_failed(row, _kept(row, state, sending), str(e))
 	except reconciliation_service.PostingMustWait as e:
-		_failed(row, "Not Posted", str(e))
+		_failed(row, _kept(row, "Not Posted", sending), str(e))
 	except SanvidhiPOSError as e:
-		_failed(row, "Failed", str(e))
+		_failed(row, _kept(row, "Failed", sending), str(e))
 	commit()
 	return row.posting_status
+
+
+def _kept(row, state: str, sending: bool) -> str:
+	"""A manager's check of a mismatched entry that could not finish leaves it mismatched: it is never handed to the
+	automatic retries, which would treat it as not posted."""
+	return VERIFICATION_FAILED if row.get("was") == VERIFICATION_FAILED and not sending else state
 
 
 def _failed(row, state: str, message: str) -> None:
@@ -170,8 +196,9 @@ def _customer(row) -> str | None:
 	return frappe.db.get_value(BATCH, {"transaction": row.parent, "site_connection": row.intended_site}, "remote_customer")
 
 
-def _build(client, conn, row) -> dict:
-	"""The Payment Entry, after checking the invoice and the account as they are on the site right now."""
+def _build(client, conn, row) -> tuple[dict, float]:
+	"""The Payment Entry, after checking the invoice and the account as they are on the site right now, and the
+	invoice's outstanding amount it was checked against."""
 	refund = _is_refund(row)
 	invoice = client.get_doc("Sales Invoice", row.remote_invoice, operation="Payment Posting")
 	_check_invoice(conn, invoice, row, refund)
@@ -182,9 +209,55 @@ def _build(client, conn, row) -> dict:
 	problem = payment_accounts.check_rows(conn, [account], client)[row.mode_of_payment]
 	if problem:
 		raise SanvidhiPOSError(problem)
-	return remote.build_payload(conn, invoice, amount=flt(row.amount), refund=refund, account=account.remote_account,
+	payload = remote.build_payload(conn, invoice, amount=flt(row.amount), refund=refund, account=account.remote_account,
 		mode=account.remote_mode_of_payment, date=str(getdate(row.recorded_on)), reference=row.reference_no or row.parent,
 		key=row.idempotency_key, source=row.parent)
+	return payload, flt(invoice.get("outstanding_amount"))
+
+
+def _verify(client, conn, row, name: str, before: float | None) -> tuple[str | None, float | None]:
+	"""Read the submitted entry and its invoice back from the site: (what does not match, the invoice's outstanding).
+
+	`before` is the outstanding amount the entry was created against; it is None when an earlier attempt created the
+	entry, and then the outstanding amount is recorded but cannot be compared."""
+	refund = _is_refund(row)
+	invoice = client.get_doc("Sales Invoice", row.remote_invoice, operation="Payment Verification")
+	outstanding = flt(invoice.get("outstanding_amount"))
+	entry = remote.fetch(client, name)
+	if not entry:
+		return _("Payment Entry {0} could not be found on {1} after it was submitted.").format(name, conn.site_name), outstanding
+	amount = flt(row.amount)
+	allocated_wanted = -amount if refund else amount
+	account = next((a for a in conn.payment_accounts if a.mode_of_payment == row.mode_of_payment), None)
+	mine = [r for r in entry.get("references") or [] if r.get("reference_doctype") == "Sales Invoice" and r.get("reference_name") == row.remote_invoice]
+	others = [r.get("reference_name") for r in entry.get("references") or [] if r not in mine]
+	allocated = flt(sum(flt(r.get("allocated_amount")) for r in mine), 3)
+	party_currency = entry.get("paid_to_account_currency" if refund else "paid_from_account_currency")
+	money_account = entry.get("paid_from" if refund else "paid_to")
+	problems = [message for ok, message in (
+		(int(entry.get("docstatus") or 0) == 1, _("it is not submitted")),
+		(entry.get("company") == conn.company, _("company {0} instead of {1}").format(entry.get("company"), conn.company)),
+		(entry.get("payment_type") == ("Pay" if refund else "Receive"), _("it is a {0} entry").format(entry.get("payment_type"))),
+		(entry.get("party_type") == "Customer" and entry.get("party") == invoice.get("customer"),
+			_("customer {0} instead of {1}").format(entry.get("party"), invoice.get("customer"))),
+		(not party_currency or not invoice.get("currency") or party_currency == invoice.get("currency"),
+			_("currency {0} instead of {1}").format(party_currency, invoice.get("currency"))),
+		(abs(flt(entry.get("paid_amount")) - amount) <= TOLERANCE, _("amount {0} instead of {1}").format(flt(entry.get("paid_amount")), amount)),
+		(not account or entry.get("mode_of_payment") == account.remote_mode_of_payment,
+			_("mode of payment {0} instead of {1}").format(entry.get("mode_of_payment"), account and account.remote_mode_of_payment)),
+		(not account or money_account == account.remote_account, _("account {0} instead of {1}").format(money_account, account and account.remote_account)),
+		(bool(row.idempotency_key) and marker(row.idempotency_key) in (entry.get("remarks") or ""), _("it does not carry this payment's key")),
+		(len(mine) == 1 and abs(allocated - allocated_wanted) <= TOLERANCE,
+			_("{0} allocated to {1} instead of {2}").format(allocated, row.remote_invoice, allocated_wanted)),
+		(not others, _("it also pays {0}").format(", ".join(str(o) for o in others))),
+		(int(invoice.get("docstatus") or 0) == 1, _("invoice {0} is no longer submitted").format(row.remote_invoice)),
+		(before is None or abs(outstanding - flt(before - allocated_wanted, 3)) <= TOLERANCE,
+			_("invoice {0} has {1} outstanding instead of {2}").format(row.remote_invoice, outstanding, before is not None and flt(before - allocated_wanted, 3))),
+	) if not ok]
+	if not problems:
+		return None, outstanding
+	return _("Payment Entry {0} on {1} does not match this payment: {2}. A manager must check it there and reconcile it.").format(
+		name, conn.site_name, "; ".join(problems)), outstanding
 
 
 def _check_invoice(conn, invoice: dict, row, refund: bool) -> None:
@@ -248,9 +321,10 @@ def retry(parenttype: str, parent: str, payment: str) -> str:
 	row = _row_of(parenttype, parent, payment)
 	if not row.posting_due:
 		raise InvalidStateError(_("This payment was recorded while posting was off, so the POS does not post it. Enter it in ERPNext and link the Payment Entry."))
-	if row.posting_status == "Posted":
+	if row.posting_status == POSTED:
 		raise InvalidStateError(_("This payment is already posted as {0}.").format(row.remote_payment_entry))
-	log_operation("Posting Retry Requested", "Info", site=row.intended_site, transaction=parent, message=f"{row.mode_of_payment} {flt(row.amount)}")
+	log_operation("Posting Retry Requested", "Info", site=row.intended_site, transaction=parent,
+		message=f"{row.mode_of_payment} {flt(row.amount)}" + (f" (check {row.remote_payment_entry} again)" if row.posting_status == VERIFICATION_FAILED else ""))
 	state = post(payment, manual=True)
 	if state is None:
 		raise InvalidStateError(_("This payment is being posted, or the business site may still be working on the last attempt. Try again in {0} minutes.").format(
@@ -297,7 +371,9 @@ def link_entry(parenttype: str, parent: str, payment: str, payment_entry: str, r
 	if allocated + TOLERANCE < used + flt(row.amount):
 		raise SanvidhiPOSError(_("{0} pays {1} of invoice {2}, of which {3} is already linked. It does not cover {4}.").format(
 			name, flt(allocated), invoice, flt(used), flt(row.amount)))
-	_write(row, {"posting_status": "Posted", "remote_payment_entry": name, "remote_invoice": invoice, "posted_on": now_datetime(), "posting_error": None})
+	# read back above: submitted, company, direction, customer, currency and enough allocated to this invoice
+	_write(row, {"posting_status": POSTED, "remote_payment_entry": name, "remote_invoice": invoice, "posted_on": now_datetime(),
+		"posting_verified_on": now_datetime(), "posting_error": None})
 	reconciliation_service.record_decision(conn.name, _original(row, invoice), "Linked", reason, amount=row.amount, voucher_type="Payment Entry", voucher=name,
 		document=invoice, payment=row, values={"remote_customer": entry.get("party")})
 	commit()
@@ -319,7 +395,7 @@ def release_entry(parenttype: str, parent: str, payment: str, reason: str) -> st
 	reason = clean_text(reason, 500)
 	if not reason:
 		raise SanvidhiPOSError(_("Enter the reason."))
-	if row.posting_status != "Posted" or row.status in NOT_COUNTED:
+	if row.posting_status not in (POSTED, VERIFICATION_FAILED) or not row.remote_payment_entry or row.status in NOT_COUNTED:
 		raise InvalidStateError(_("This payment is not linked to a Payment Entry."))
 	conn = get_connection(row.intended_site, purpose="dues")
 	name, document = row.remote_payment_entry, row.remote_invoice
@@ -330,10 +406,10 @@ def release_entry(parenttype: str, parent: str, payment: str, reason: str) -> st
 	commit()
 	frappe.db.get_value(CONN, conn.name, "name", for_update=True)
 	row = _row_of(parenttype, parent, payment)
-	if row.posting_status != "Posted" or row.remote_payment_entry != name:
+	if row.posting_status not in (POSTED, VERIFICATION_FAILED) or row.remote_payment_entry != name:
 		raise InvalidStateError(_("This payment has just changed. Reload the page."))
 	_write(row, {"posting_status": "Failed" if row.posting_due else "Not Posted", "remote_payment_entry": None, "posted_on": None,
-		"posting_error": _("Released from {0}: {1}").format(name, reason)[:1000]})
+		"posting_verified_on": None, "remote_outstanding_after": None, "posting_error": _("Released from {0}: {1}").format(name, reason)[:1000]})
 	reconciliation_service.record_decision(conn.name, _original(row, document), "Released", reason, amount=row.amount, voucher_type="Payment Entry", voucher=name,
 		document=document, payment=row)
 	commit()
