@@ -429,7 +429,7 @@ def _resolve_site(local, site: str, site_name: str, *, create: bool, fresh_secon
 					marked[0].get("mobile_no"), marked[0].get("email_id"))))
 			log_operation("Customer Create", "Success", site=site, message=f"{customer} -> {marked[0]['name']} (found by its marker after a lost answer)")
 			commit()
-			return _row(site, site_name, "created", remote_customer=marked[0]["name"])
+			return _row(site, site_name, "linked", remote_customer=marked[0]["name"])
 
 	# 3. Search: the same answer decides for a new customer, a retry and an earlier answer that was lost.
 	try:

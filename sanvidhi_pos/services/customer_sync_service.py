@@ -794,13 +794,15 @@ def bulk_push(site: str, user: str | None = None) -> dict:
 def process_due() -> None:
 	"""Every 5 minutes: events and pushes whose retry time has come."""
 	now = now_datetime()
-	for ev in frappe.get_all(EVENT, filters={"status": ["in", ["Queued", "Failed"]], "next_retry_on": ["<=", now]}, pluck="name", limit=500):
+	# "is set" first: Frappe compares an empty datetime as the earliest date, which would retry exhausted items forever.
+	for ev in frappe.get_all(EVENT, filters=[["status", "in", ["Queued", "Failed"]], ["next_retry_on", "is", "set"], ["next_retry_on", "<=", now]],
+			pluck="name", limit=500):
 		_enqueue("process_event", f"spos-cust-event::{ev}", event=ev)
 	sites = {s.name: s for s in taking_part()}
 	if not sites:
 		return
-	for m in frappe.get_all(MAPPING, filters={"status": ["in", list(RETRY_STATES)], "next_retry_on": ["<=", now],
-			"site_connection": ["in", list(sites)], "enabled": 1}, fields=["customer", "site_connection"], limit=500):
+	for m in frappe.get_all(MAPPING, filters=[["status", "in", list(RETRY_STATES)], ["next_retry_on", "is", "set"], ["next_retry_on", "<=", now],
+			["site_connection", "in", list(sites)], ["enabled", "=", 1]], fields=["customer", "site_connection"], limit=500):
 		_enqueue("push_customer", f"spos-cust-push::{m.customer}::{m.site_connection}", customer=m.customer, site=m.site_connection)
 
 

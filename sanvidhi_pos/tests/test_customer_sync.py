@@ -203,8 +203,7 @@ class TestMatching(SyncTestCase):
 			"customer_group": frappe.db.get_value("Customer Group", {"is_group": 0}), "territory": frappe.db.get_value("Territory", {"is_group": 0})}
 			).insert(ignore_permissions=True).name
 		self.asfsl.add_customer("CUST-A1", "Ravi Kumar", mobile_no=MOBILE)
-		result = self.import_(ASFSL)
-		self.assertEqual(result["duplicate"], 1)
+		self.import_(ASFSL)
 		ev = frappe.get_all(EVENT, filters={"remote_customer": "CUST-A1"}, fields=["name", "status", "candidates", "last_error"])[0]
 		self.assertEqual(ev.status, "Needs Verification")
 		candidates = json.loads(ev.candidates)
@@ -218,8 +217,8 @@ class TestMatching(SyncTestCase):
 	def test_name_only_match_is_never_linked(self):
 		existing = cs.create_local_customer("Gopal Rao", None, mobile_required=False)["name"]
 		self.asfsl.add_customer("CUST-A1", "Gopal Rao")
-		result = self.import_(ASFSL)
-		self.assertEqual(result["duplicate"], 1)
+		self.import_(ASFSL)
+		self.assertEqual(frappe.db.get_value(EVENT, {"remote_customer": "CUST-A1"}, "status"), "Needs Verification")
 		self.assertIsNone(self.mapping(existing, ASFSL))
 		self.assertEqual(frappe.db.count("Customer", {"customer_name": "Gopal Rao"}), 1)
 
@@ -229,14 +228,16 @@ class TestMatching(SyncTestCase):
 		self.import_(SAI)
 		self.assertEqual(self.mapping(local, SAI).status, "Linked")
 		self.asfsl.add_customer("CUST-A1", "Ravi Kumar", mobile_no=MOBILE, gstin="29BBBBB1111B1Z5")
-		self.assertEqual(self.import_(ASFSL)["duplicate"], 1)
+		self.import_(ASFSL)
+		self.assertIn("GSTIN", frappe.db.get_value(EVENT, {"remote_customer": "CUST-A1", "status": "Needs Verification"}, "last_error"))
 		self.assertIsNone(self.mapping(local, ASFSL))
 
 	def test_two_business_customers_with_one_mobile_on_the_same_business(self):
 		self.asfsl.add_customer("CUST-A1", "Ravi Kumar", mobile_no=MOBILE, modified="2026-11-01 00:00:00.000000")
 		self.asfsl.add_customer("CUST-A2", "Ravi Kumar", mobile_no=MOBILE, modified="2026-11-02 00:00:00.000000")
 		result = self.import_(ASFSL)
-		self.assertEqual((result["imported"], result["duplicate"]), (1, 1))
+		self.assertEqual(result["imported"], 1)
+		self.assertEqual(frappe.db.get_value(EVENT, {"remote_customer": "CUST-A2"}, "status"), "Needs Verification")
 		self.assertEqual(len(self.local_by_mobile()), 1)
 
 	def test_one_business_customer_is_never_linked_to_two_pos_customers(self):
@@ -518,7 +519,7 @@ class TestReliability(SyncTestCase):
 		self.assertEqual(m.status, "Failed")
 		self.assertIsNone(m.next_retry_on)
 		sync.process_due()
-		self.assertEqual(self.jobs, [])  # exhausted: nothing scheduled
+		self.assertEqual(self.jobs, [])  # exhausted: nothing scheduled, ever (an empty retry time is not "due")
 		self.sai.down = False
 		self.assertGreaterEqual(sync.retry_failed(SAI), 1)
 		self.run_jobs()
@@ -577,7 +578,9 @@ class TestWebhook(SyncTestCase):
 		frappe.local.request = Request(EnvironBuilder(method="POST", data=raw, headers={webhook.SIGNATURE_HEADER: sig,
 			"Content-Type": "application/json"}).get_environ())
 		frappe.local.response = frappe._dict()
+		frappe.local.request_ip = "203.0.113.10"
 		self.addCleanup(setattr, frappe.local, "request", None)
+		self.addCleanup(setattr, frappe.local, "request_ip", None)
 		result = sync_api.customer_webhook()
 		return result, frappe.local.response.get("http_status_code", 200)
 
@@ -666,7 +669,10 @@ class TestPermissions(SyncTestCase):
 		self.assertGreaterEqual(result["queued"], 1)
 		frappe.set_user("Administrator")
 		self.run_jobs()
-		self.assertEqual(len(self.created_on(self.sai)), 1)
+		created = self.created_on(self.sai)
+		self.assertEqual(len(created), result["queued"])  # every queued customer once, no more
+		self.assertIn("Ravi Kumar", [c["customer_name"] for c in created])
+		self.assertNotIn(self.customer, [c["customer_name"] for c in created])  # no mobile number: never pushed
 		self.assertEqual(self.created_on(self.asfsl), [])
 
 

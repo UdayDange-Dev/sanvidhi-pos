@@ -59,7 +59,7 @@ The mobile layout of the counting dialogs (390px) is checked in a browser run, n
 | `test_concurrency` | 7 | A second prepare, a cart edit, confirm, back-to-cart, cancel or discard arriving while a prepare is talking to a business site is refused; a second confirm during submission and a second retry are refused; one draft and one invoice per site afterwards; the lock is released after success and failure; preview expiry skips a transaction in use and re-checks its state under the lock. |
 | `test_lock_heartbeat` | 9 | Against real Redis: the lock outlasts the longest remote call; it is renewed immediately before every request; an action longer than several lock lifetimes keeps it; after the lock expires and another worker takes it, no further request is sent, the successor's lock is neither renewed nor released, and the loss is logged without the token; Redis failing during renewal stops the action; expiry after the last request is logged, not raised; a failing audit log does not hide the loss; a crashed worker's lock expires and recovery replaces drafts without duplicates. |
 
-All **438 tests** pass (Frappe 16.65.0, ERPNext 16.63.0, Python 3.14).
+All **491 tests** pass (Frappe 16.65.0, ERPNext 16.63.0, Python 3.14).
 
 ## Acceptance run against real ERPNext (development only)
 
