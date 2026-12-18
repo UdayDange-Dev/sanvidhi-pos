@@ -13,7 +13,7 @@ from frappe import _
 from frappe.utils import flt
 
 from sanvidhi_pos.integrations.site_registry import site_names_map
-from sanvidhi_pos.services import balance_service, discount_service, invoice_service, payment_service
+from sanvidhi_pos.services import balance_service, discount_service, invoice_service, payment_service, scheme_service
 
 BRAND = "Sanvidhi POS"
 TAGLINE = "One Checkout. Multiple Businesses. One Experience."
@@ -26,6 +26,7 @@ def get_receipt(txn) -> dict:
 	businesses, pending = [], []
 	for b in batches:
 		rows = invoice_service.site_items(txn, b.site_connection)
+		schemes = scheme_service.batch_view(b, rows)
 		entry = {
 			"site_connection": b.site_connection,
 			"site_name": names.get(b.site_connection, b.site_connection),
@@ -43,10 +44,16 @@ def get_receipt(txn) -> dict:
 				"discount_value": r.discount_value,
 				"rate": r.remote_rate,
 				"amount": r.remote_amount,
+				"schemes": schemes["line_schemes"].get(r.name) or [],
+				"scheme_discount": schemes["line_scheme_discount"].get(r.name) or 0,
 			} for r in rows],
 			"gross_total": b.gross_total,
 			"item_discount_total": b.item_discount_total,
 			"bill_discount_amount": b.bill_discount_amount,
+			"scheme_item_discount_total": b.scheme_item_discount_total,
+			"scheme_discount_amount": b.scheme_discount_amount,
+			"bill_schemes": schemes["bill_schemes"],
+			"free_items": schemes["free_items"],
 			"net_total": b.net_total,
 			**discount_service.tax_breakdown(frappe.parse_json(b.taxes_json or "[]")),
 			"taxes": frappe.parse_json(b.taxes_json or "[]"),
@@ -88,6 +95,7 @@ def get_receipt(txn) -> dict:
 		"pending": pending,
 		"totals_by_currency": totals,
 		"discount_total": flt(sum(abs(flt(b["item_discount_total"])) + abs(flt(b["bill_discount_amount"])) for b in businesses), 2),
+		"scheme_savings": flt(sum(abs(flt(b["scheme_item_discount_total"])) + abs(flt(b["scheme_discount_amount"])) for b in businesses), 2),
 		"payments": [{k: t[k] for k in ("mode_of_payment", "amount", "reference_no")}
 			for t in payment_service.tenders_of([p for p in txn.payments if payment_service.is_received(p)])],
 		"collected": flt(sum(flt(p.amount) for p in txn.payments if payment_service.is_received(p)), 3),

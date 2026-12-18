@@ -22,7 +22,7 @@ from frappe.utils import add_to_date, flt, now_datetime
 from sanvidhi_pos.integrations import remote_invoice_service as remote
 from sanvidhi_pos.integrations.erpnext_site_client import SiteClient
 from sanvidhi_pos.integrations.site_registry import get_connection
-from sanvidhi_pos.services import discount_service
+from sanvidhi_pos.services import discount_service, scheme_service
 from sanvidhi_pos.utils.audit import log_operation
 from sanvidhi_pos.utils.db import commit
 from sanvidhi_pos.utils.exceptions import InvalidStateError, RemoteSiteError, RemoteValidationError, SanvidhiPOSError
@@ -30,6 +30,7 @@ from sanvidhi_pos.utils.idempotency import batch_key, marker
 
 BATCH = "Sanvidhi Invoice Batch"
 TXN_ITEM = "Sanvidhi POS Transaction Item"
+FREE_ITEM = "Sanvidhi Invoice Free Item"
 TOTAL_TOLERANCE = 0.01
 
 
@@ -111,7 +112,7 @@ def create_draft_for_batch(client: SiteClient, conn, batch, txn) -> dict:
 	if batch.batch_type == "Return":
 		lines = []
 		for row in items:
-			original_row = frappe.db.get_value(TXN_ITEM, row.original_item, "remote_item_row") if row.original_item else None
+			original_row = original_remote_row(row.original_item)
 			if not original_row:
 				raise SanvidhiPOSError(_("Returned item {0} is not linked to a line of the original invoice.").format(row.item_code))
 			lines.append({"remote_item_row": original_row, "qty": row.qty})
@@ -138,14 +139,44 @@ def return_bill_discount(txn, site: str):
 	return sum(shares.values())
 
 
+def original_remote_row(original_item: str | None) -> str | None:
+	"""The original invoice row a return line goes back to: a paid line, or a free item the scheme gave."""
+	if not original_item:
+		return None
+	return frappe.db.get_value(TXN_ITEM, original_item, "remote_item_row") or frappe.db.get_value(FREE_ITEM, original_item, "remote_item_row")
+
+
+def _scheme_bill(batch, summary: dict) -> bool:
+	"""Whether the invoice's bill discount is a bill-level scheme's (ERPNext's), not the cashier's."""
+	if batch.batch_type == "Return":
+		against = frappe.db.get_value("Sanvidhi POS Transaction", batch.transaction, "return_against")
+		return bool(against and flt(frappe.db.get_value(BATCH, batch_name(against, batch.site_connection), "scheme_discount_amount")))
+	names = scheme_service.transaction_rules(summary)
+	scheme_service.remember_bill_rules(batch, names)
+	return bool(names)
+
+
 def apply_remote_doc(batch, doc: dict, txn=None) -> dict:
-	"""Copy the site's own figures onto the batch and, if given, onto the transaction lines."""
+	"""Copy the site's own figures onto the batch and, if given, onto the transaction lines.
+
+	Item discounts are split: a paid row carrying a pricing rule was discounted by the business's scheme, any other
+	difference from the price list is the cashier's manual discount (the two never meet on one line: see verify_sale).
+	A bill discount is the scheme's when ERPNext applied a bill-level rule, otherwise the cashier's.
+	"""
 	summary = remote.summarize(doc)
 	items = summary["items"]
 	batch.gross_total = flt(sum(flt(flt(i.get("price_list_rate")) * flt(i.get("qty")), 2) for i in items), 2)
-	batch.item_discount_total = flt(batch.gross_total - flt(summary.get("total")), 2)
-	batch.bill_discount_amount = flt(summary.get("discount_amount"), 2)
-	batch.eligible_total = flt(flt(summary["net_total"]) + (batch.bill_discount_amount if summary.get("apply_discount_on") == "Net Total" else 0), 2)
+	batch.scheme_item_discount_total = flt(sum(
+		flt((flt(i.get("price_list_rate")) - flt(i.get("rate"))) * flt(i.get("qty")), 2)
+		for i in items if not scheme_service.is_free(i) and scheme_service.rules_of(i.get("pricing_rules"))), 2)
+	batch.item_discount_total = flt(batch.gross_total - flt(summary.get("total")) - batch.scheme_item_discount_total, 2)
+	discount = flt(summary.get("discount_amount"), 2)
+	if _scheme_bill(batch, summary):
+		batch.scheme_discount_amount, batch.bill_discount_amount = discount, 0
+	else:
+		batch.scheme_discount_amount, batch.bill_discount_amount = 0, discount
+	batch.eligible_total = flt(flt(summary["net_total"]) + (discount if summary.get("apply_discount_on") == "Net Total" else 0), 2)
+	_sync_free_items(batch, items)
 	batch.remote_invoice = summary["name"]
 	batch.remote_docstatus = summary["docstatus"]
 	batch.currency = summary["currency"]
@@ -160,19 +191,43 @@ def apply_remote_doc(batch, doc: dict, txn=None) -> dict:
 	return summary
 
 
+def _sync_free_items(batch, items: list[dict]) -> None:
+	"""The free rows ERPNext added, as it added them. Rows keep their names while the remote row is the same, because
+	a return line names the free row it gives back."""
+	existing = {r.remote_item_row: r for r in batch.get("free_items") or []}
+	rows = []
+	for i in items:
+		if not scheme_service.is_free(i):
+			continue
+		values = {"item_code": i.get("item_code"), "item_name": i.get("item_name"), "qty": flt(i.get("qty")), "uom": i.get("uom"),
+			"warehouse": i.get("warehouse"), "pricing_rule": ", ".join(scheme_service.rules_of(i.get("pricing_rules"))),
+			"remote_item_row": i.get("name"), "rate": flt(i.get("rate")), "amount": flt(i.get("amount"))}
+		row = existing.pop(i.get("name"), None)
+		if row is not None:
+			row.update(values)
+			rows.append(row)
+		else:
+			rows.append(values)
+	batch.set("free_items", [])
+	for row in rows:
+		batch.append("free_items", row)
+
+
 def _apply_line_figures(batch, txn, remote_items: list[dict]) -> None:
 	rows = site_items(txn, batch.site_connection)
 	pairs = []
+	# Free rows are ERPNext's own (kept in the batch's Free Items). A sale's cart lines are its paid rows; a return's
+	# lines are found by the original row they give back, free or paid.
+	paid = [r for r in remote_items if not scheme_service.is_free(r)]
 	if batch.batch_type == "Return":
 		by_original = {r.get("sales_invoice_item"): r for r in remote_items}
 		for row in rows:
-			original_row = frappe.db.get_value(TXN_ITEM, row.original_item, "remote_item_row") if row.original_item else None
-			pairs.append((row, by_original.get(original_row)))
-	elif len(rows) == len(remote_items):
-		pairs = list(zip(rows, remote_items))
+			pairs.append((row, by_original.get(original_remote_row(row.original_item))))
+	elif len(rows) == len(paid):
+		pairs = list(zip(rows, paid))
 	else:
 		queue = {}
-		for r in remote_items:
+		for r in paid:
 			queue.setdefault(r.get("item_code"), []).append(r)
 		pairs = [(row, (queue.get(row.item_code) or [None]).pop(0) if queue.get(row.item_code) else None) for row in rows]
 
@@ -184,6 +239,7 @@ def _apply_line_figures(batch, txn, remote_items: list[dict]) -> None:
 			"remote_discount_amount": flt(ritem.get("discount_amount")) if ritem else None,
 			"remote_bill_discount": flt(ritem.get("distributed_discount_amount")) if ritem else None,
 			"remote_net_amount": flt(ritem.get("net_amount")) if ritem else None,
+			"remote_pricing_rules": ", ".join(scheme_service.rules_of(ritem.get("pricing_rules"))) if ritem else None,
 			"invoice_batch": batch.name,
 		}
 		if batch.batch_type == "Sale" and ritem:
@@ -227,6 +283,9 @@ def _submit_claimed(batch) -> None:
 		conn = get_connection(batch.site_connection, purpose="invoice")
 		client = SiteClient(conn, transaction=txn.name, batch=batch.name)
 		expected_bill = flt(batch.bill_discount_amount)  # the share the cashier confirmed
+		# What the cashier saw of the schemes: the free goods and the bill-level scheme discount.
+		confirmed_free = scheme_service.free_signature(batch.get("free_items"))
+		confirmed_scheme = flt(batch.scheme_discount_amount)
 		doc = reconcile(client, conn, batch)
 		if doc is None:
 			# The draft is gone (deleted on the site or expired). Recreate it from the transaction;
@@ -251,9 +310,20 @@ def _submit_claimed(batch) -> None:
 				summary = apply_remote_doc(batch, doc, txn)
 				try:
 					discount_service.verify_sale(conn.site_name, site_items(txn, batch.site_connection), summary["items"],
-						summary["discount_amount"], expected_bill)
+						summary["discount_amount"], expected_bill, scheme_bill=confirmed_scheme, site=conn.name)
 				except SanvidhiPOSError as e:
 					_fail(batch, conn, "Discount Changed", str(e), retryable=False)
+					return
+				now_free = scheme_service.free_signature(summary["items"])
+				if now_free != confirmed_free:
+					_fail(batch, conn, "Scheme Changed", _("The free items {0} gives on this invoice changed since the cashier confirmed it "
+						"(confirmed: {1}; now: {2}). Review the transaction before retrying.").format(
+						conn.site_name, scheme_service.describe_free(confirmed_free), scheme_service.describe_free(now_free)), retryable=False)
+					return
+				try:
+					scheme_service.check_warehouses(conn, summary)
+				except SanvidhiPOSError as e:
+					_fail(batch, conn, "Warehouse", str(e), retryable=False)
 					return
 			doc = remote.submit(client, doc, operation="Return Submit" if batch.batch_type == "Return" else "Invoice Submit")
 

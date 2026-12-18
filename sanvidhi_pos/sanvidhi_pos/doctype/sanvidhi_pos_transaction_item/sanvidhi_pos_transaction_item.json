@@ -27,6 +27,7 @@
   "remote_discount_amount",
   "remote_bill_discount",
   "remote_net_amount",
+  "remote_pricing_rules",
   "sb_trace",
   "company",
   "warehouse",
@@ -175,6 +176,13 @@
    "read_only": 1
   },
   {
+   "fieldname": "remote_pricing_rules",
+   "fieldtype": "Small Text",
+   "label": "Site Pricing Rules",
+   "read_only": 1,
+   "description": "Pricing rules the business site applied to this line."
+  },
+  {
    "collapsible": 1,
    "fieldname": "sb_trace",
    "fieldtype": "Section Break",
@@ -247,7 +255,7 @@
  "istable": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-17 14:00:00.000000",
+ "modified": "2026-12-17 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS Transaction Item",

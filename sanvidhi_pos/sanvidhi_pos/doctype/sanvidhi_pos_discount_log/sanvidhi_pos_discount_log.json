@@ -19,6 +19,8 @@
   "discount_scope",
   "item_code",
   "qty",
+  "pricing_rule",
+  "promotional_scheme",
   "discount_type",
   "discount_value",
   "cb_d",
@@ -99,7 +101,7 @@
    "fieldtype": "Select",
    "label": "Scope",
    "read_only": 1,
-   "options": "Item\nBill",
+   "options": "Item\nBill\nScheme",
    "in_list_view": 1,
    "in_standard_filter": 1
   },
@@ -113,6 +115,18 @@
    "fieldname": "qty",
    "fieldtype": "Float",
    "label": "Qty",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pricing_rule",
+   "fieldtype": "Data",
+   "label": "Pricing Rule",
+   "read_only": 1
+  },
+  {
+   "fieldname": "promotional_scheme",
+   "fieldtype": "Data",
+   "label": "Promotional Scheme",
    "read_only": 1
   },
   {
@@ -175,7 +189,7 @@
  ],
  "in_create": 1,
  "links": [],
- "modified": "2026-12-17 14:00:00.000000",
+ "modified": "2026-12-17 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi POS Discount Log",

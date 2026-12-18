@@ -19,7 +19,8 @@ import frappe
 from frappe import _
 from frappe.utils import flt, now_datetime
 
-from sanvidhi_pos.services import invoice_service
+from sanvidhi_pos.integrations.site_registry import site_names_map
+from sanvidhi_pos.services import invoice_service, scheme_service
 from sanvidhi_pos.utils.exceptions import InvalidStateError, SanvidhiPOSError
 from sanvidhi_pos.utils.idempotency import new_transaction_uuid
 from sanvidhi_pos.utils.permissions import require_profile
@@ -55,6 +56,8 @@ def returnable_lines(original: str) -> list[dict]:
 		invoiced = bool(batch and batch.status == "Submitted" and row.remote_item_row)
 		already = returned.get(row.name, 0)
 		lines.append({
+			"is_free_item": 0,
+			"schemes": scheme_service.rules_of(row.remote_pricing_rules),
 			"original_item": row.name,
 			"site_connection": row.site_connection,
 			"item_code": row.item_code,
@@ -72,7 +75,87 @@ def returnable_lines(original: str) -> list[dict]:
 			"remote_invoice": batch.remote_invoice if batch else None,
 			"invoiced": invoiced,
 		})
+	# Free items the business's schemes gave: returnable like any line, at the nil value they were invoiced at.
+	for site, batch in batches.items():
+		if batch.status != "Submitted":
+			continue
+		view = scheme_service.batch_view(batch, invoice_service.site_items(txn, site))
+		for free in view["free_items"]:
+			already = returned.get(free["name"], 0)
+			lines.append({
+				"is_free_item": 1,
+				"schemes": [s["rule"] for s in free["schemes"]],
+				"scheme_titles": [s["title"] for s in free["schemes"]],
+				"original_item": free["name"],
+				"site_connection": site,
+				"item_code": free["item_code"],
+				"item_name": free["item_name"],
+				"uom": free["uom"],
+				"qty": free["qty"],
+				"rate": free["rate"],
+				"price_list_rate": free["rate"],
+				"discount_type": None,
+				"discount_value": 0,
+				"discount_percentage": 0,
+				"net_rate": free["rate"],
+				"returned_qty": already,
+				"returnable_qty": max(flt(free["qty"]) - already, 0) if free["remote_item_row"] else 0,
+				"remote_invoice": batch.remote_invoice,
+				"invoiced": bool(free["remote_item_row"]),
+			})
 	return lines
+
+
+def _free_for(paid: dict, lines: list[dict]) -> list[dict]:
+	"""Free lines a paid line earned: those from a rule on the paid line, and bill-level free items (a rule on no paid
+	line of that business), which every paid line of the business helped to earn."""
+	site_paid_rules = {r for l in lines if not l["is_free_item"] and l["site_connection"] == paid["site_connection"] for r in l["schemes"]}
+	out = []
+	for free in lines:
+		if not free["is_free_item"] or free["site_connection"] != paid["site_connection"]:
+			continue
+		rules = set(free["schemes"])
+		if rules & set(paid["schemes"]) or not (rules & site_paid_rules):
+			out.append(free)
+	return out
+
+
+def check_scheme_policy(original: str, lines: list[dict], wanted: dict[str, float], site_names: dict | None = None) -> None:
+	"""The approved return policy for promotional schemes. Raises with the reason; never adjusts anything.
+
+	- Free items may be returned on their own.
+	- Paid items that earned free items may be returned only if the customer keeps none of those free items afterwards
+	  (they come back in this return, or came back earlier). ERPNext does not reverse a scheme on a credit note.
+	- A business whose invoice had a bill-level scheme discount: ERPNext's return copies that whole discount onto any
+	  credit note, so only a return of everything still with the customer from that business, at once, is safe.
+	"""
+	names = site_names or {}
+	by_key = {l["original_item"]: l for l in lines}
+	left = {k: flt(l["returnable_qty"]) - flt(wanted.get(k, 0)) for k, l in by_key.items()}
+	for site in sorted({by_key[k]["site_connection"] for k in wanted if k in by_key}):
+		batch = frappe.get_doc("Sanvidhi Invoice Batch", invoice_service.batch_name(original, site))
+		if flt(batch.scheme_discount_amount):
+			site_lines = [l for l in lines if l["site_connection"] == site]
+			partial = any(left[l["original_item"]] > 1e-9 for l in site_lines) or any(flt(l["returned_qty"]) for l in site_lines)
+			if partial:
+				label = scheme_service.bill_scheme_label(batch, invoice_service.site_items(frappe.get_doc(TXN, original), site))
+				raise SanvidhiPOSError(_("{0}'s invoice {1} had a bill-level scheme discount ({2}). ERPNext would put that whole discount on any "
+					"partial credit note, so the refund would be wrong. Return every item from {0} on this sale together, in one return.").format(
+					names.get(site, site), batch.remote_invoice, label or _("a bill-level scheme")))
+	for key, qty in wanted.items():
+		paid = by_key.get(key)
+		if not paid or paid["is_free_item"] or not qty:
+			continue
+		kept = [f for f in _free_for(paid, lines) if left[f["original_item"]] > 1e-9]
+		if kept:
+			raise SanvidhiPOSError(_("{0} earned free {1} from the business's scheme. Returning {0} while the customer keeps the free items is not "
+				"allowed, because ERPNext does not take a scheme back on a credit note. Return the free items in the same return, or return only the free items.").format(
+				paid["item_name"] or paid["item_code"],
+				", ".join(f"{left[f['original_item']]:g} {f['uom'] or ''} {f['item_name'] or f['item_code']}".replace("  ", " ") for f in kept)))
+
+
+def src_company(original: str, site: str) -> str | None:
+	return frappe.db.get_value("Sanvidhi Invoice Batch", invoice_service.batch_name(original, site), "company")
 
 
 def create_return(original: str, lines: list[dict]) -> "frappe.model.document.Document":
@@ -90,7 +173,9 @@ def create_return(original: str, lines: list[dict]) -> "frappe.model.document.Do
 	if not lines:
 		raise SanvidhiPOSError(_("Select at least one item to return."))
 
-	available = {line["original_item"]: line for line in returnable_lines(original)}
+	all_lines = returnable_lines(original)
+	available = {line["original_item"]: line for line in all_lines}
+	wanted = {}
 	items, seen = [], set()
 	for line in lines:
 		key = line.get("original_item")
@@ -105,6 +190,24 @@ def create_return(original: str, lines: list[dict]) -> "frappe.model.document.Do
 			raise SanvidhiPOSError(_("{0} was never invoiced on its business site, so it cannot be returned.").format(info["item_code"]))
 		if qty > info["returnable_qty"] + 1e-9:
 			raise SanvidhiPOSError(_("At most {0} of {1} can still be returned.").format(info["returnable_qty"], info["item_code"]))
+		wanted[key] = qty
+		if info["is_free_item"]:
+			free = frappe.get_doc(invoice_service.FREE_ITEM, key)
+			items.append({
+				"site_connection": info["site_connection"],
+				"item_code": free.item_code,
+				"item_name": free.item_name,
+				"qty": qty,
+				"uom": free.uom,
+				# Given free by the business's scheme: credited at the value it was invoiced at (normally nil).
+				"estimated_rate": flt(free.rate),
+				"company": src_company(original, info["site_connection"]),
+				"warehouse": free.warehouse,
+				"product": frappe.db.get_value("Sanvidhi Product Cache", {"site_connection": info["site_connection"], "item_code": free.item_code}, "name"),
+				"remote_pricing_rules": free.pricing_rule,
+				"original_item": free.name,
+			})
+			continue
 		row = frappe.get_doc(TXN_ITEM, key)
 		items.append({
 			"site_connection": row.site_connection,
@@ -125,6 +228,8 @@ def create_return(original: str, lines: list[dict]) -> "frappe.model.document.Do
 			"product": row.product,
 			"original_item": row.name,
 		})
+
+	check_scheme_policy(original, all_lines, wanted, site_names_map({l["site_connection"] for l in all_lines}))
 
 	ret = frappe.new_doc(TXN)
 	ret.update({

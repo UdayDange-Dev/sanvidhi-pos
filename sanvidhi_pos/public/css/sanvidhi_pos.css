@@ -478,3 +478,23 @@ div.spos-count { container-type: inline-size; }
 	.spos-preview-sum { max-width: none; }
 	.spos-preview-disc { justify-content: flex-start; }
 }
+
+/* Promotional schemes: offer tag on product cards, scheme and free items on cart lines, notices per business. */
+.spos-offer { display: flex; align-items: center; gap: 4px; min-width: 0; margin: 4px 0 2px; font-size: 11px; color: var(--text-color); }
+.spos-offer-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spos-offer-tag { display: inline-flex; flex: none; align-items: center; padding: 0 6px; border-radius: var(--spos-radius-sm, 6px); font-size: 11px; font-weight: 600;
+	line-height: 18px; background: var(--bg-orange, var(--orange-50)); color: var(--orange-700, var(--text-color)); }
+.spos-scheme { grid-column: 1 / -1; min-width: 0; font-size: 12px; color: var(--text-color); overflow-wrap: anywhere; }
+.spos-scheme-amt { white-space: nowrap; color: var(--green-700); font-weight: 600; }
+.spos-free-chip { display: inline-flex; align-items: center; padding: 0 6px; border-radius: var(--spos-radius-sm, 6px); font-size: 11px; font-weight: 600;
+	line-height: 18px; white-space: nowrap; background: var(--bg-green, var(--green-50)); color: var(--green-700); }
+.spos-scheme .spos-free-chip { display: inline; white-space: normal; overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.spos-scheme-hint { grid-column: 1 / -1; font-size: 12px; color: var(--blue-600, var(--text-color)); overflow-wrap: anywhere; }
+.spos-scheme-off { margin: 2px 0 4px; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+.spos-scheme-meta { padding: 8px 0 2px; overflow-wrap: anywhere; }
+.spos-scheme-meta .spos-scheme-refresh { display: inline-block; white-space: nowrap; padding: 4px 0; }
+.spos-line > .spos-error-text { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.spos-line-tools { flex-wrap: wrap; }
+.spos-disc-btn.spos-disc-locked { opacity: .75; border-style: dashed; }
+.spos-totals > .spos-scheme-row { color: var(--green-700); }
+.spos-r-table td.text-right { white-space: nowrap; padding-left: 8px; }

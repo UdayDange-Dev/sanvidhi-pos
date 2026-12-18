@@ -91,6 +91,7 @@ class SposTerminal {
 							<div><span>${__("Items")}</span><span class="spos-total-qty">0</span></div>
 							<div class="spos-disc-row spos-hide"><span>${__("Subtotal")}</span><span class="spos-subtotal"></span></div>
 							<div class="spos-disc-row spos-hide"><span>${__("Item discounts")}</span><span class="spos-item-disc"></span></div>
+							<div class="spos-scheme-row spos-hide"><span>${__("Scheme discounts (estimate)")}</span><span class="spos-scheme-disc"></span></div>
 							<div class="spos-bill-row">
 								<button class="btn btn-default btn-xs spos-bill-disc-btn">${__("Apply Bill Discount")}</button>
 								<span class="spos-bill-disc"></span>
@@ -159,6 +160,10 @@ class SposTerminal {
 		this.$lines.on("change", ".spos-qty-input", (e) => this.set_qty(this.line_idx(e), $(e.target).val()));
 		this.$lines.on("change", ".spos-uom", (e) => this.set_uom(this.line_idx(e), $(e.target).val()));
 		this.$lines.on("click", ".spos-disc-btn", (e) => this.discount_dialog(this.line_idx(e)));
+		this.$lines.on("click", ".spos-scheme-refresh", (e) => {
+			e.preventDefault();
+			this.load_schemes(true);
+		});
 		this.$body.find(".spos-bill-disc-btn").on("click", () => this.discount_dialog(null));
 	}
 
@@ -313,6 +318,7 @@ class SposTerminal {
 						<div class="spos-pname">${S.esc(p.item_name)}</div>
 						<div class="spos-muted spos-xs">${S.esc(p.item_code)}</div>
 						<div>${S.site_badge(p.site_name, p.site_connection)}</div>
+						${this.offer_html(p)}
 						<div class="spos-pmeta">
 							<span class="spos-price">${p.has_price ? S.money(p.selling_rate, p.currency) : `<span class="spos-stock-out">${__("No price")}</span>`}</span>
 							<span class="${stock_cls}">${S.esc(stock_txt)}</span>
@@ -323,6 +329,19 @@ class SposTerminal {
 		);
 		this.$body.find(".spos-result-info").text(__("{0} items shown", [this.products.length]));
 		this.$body.find(".spos-more").html(has_more ? `<button class="btn btn-default btn-sm">${__("Load more")}</button>` : "");
+	}
+
+	// An offer the business's own pricing rules have for this product. Only an indication: the business decides at
+	// checkout whether it applies (quantity, customer, dates).
+	offer_html(p) {
+		const S = this.S;
+		const offers = p.offers || [];
+		if (!offers.length) return "";
+		const first = offers[0];
+		const label = first.text || first.title;
+		const title = offers.map((o) => `${o.title}${o.text ? " — " + o.text : ""}${o.restricted ? " (" + __("for some customers") + ")" : ""}`).join("\n");
+		return `<div class="spos-offer" title="${S.esc(title)}"><span class="spos-offer-tag">${__("Offer")}</span>
+			<span class="spos-offer-text">${S.esc(label)}${offers.length > 1 ? " " + __("+{0} more", [offers.length - 1]) : ""}</span></div>`;
 	}
 
 	async scan(code) {
@@ -440,6 +459,13 @@ class SposTerminal {
 			frappe.show_alert({ message: __("Discounts are not allowed on this POS profile."), indicator: "orange" });
 			return;
 		}
+		const sch = bill ? null : this.scheme_of(l);
+		if (sch && sch.rules.length && !l.discount_type) {
+			// The business's scheme applies to this line; ERPNext would replace a manual discount with it.
+			frappe.msgprint({ title: __("Scheme applies"), indicator: "blue", message: __("{0} gets {1} from {2}. A manual discount cannot be added to this line: the business's pricing rule replaces it.",
+				[`<b>${S.esc(l.item_name)}</b>`, sch.schemes.map((s) => `<b>${S.esc(s.title)}</b>`).join(", "), S.esc(l.site_name)]) });
+			return;
+		}
 		const current = bill ? this.bill_discount || {} : { discount_type: l.discount_type, discount_value: l.discount_value, reason: l.discount_reason };
 		const base = bill ? this.eligible_estimate() : this.line_rate(l) * flt(l.qty);
 		const max = flt(this.profile.max_discount_percentage);
@@ -532,7 +558,105 @@ class SposTerminal {
 	}
 
 	eligible_estimate() {
-		return this.lines.reduce((s, l) => s + this.line_rate(l) * flt(l.qty) - this.line_discount(l), 0);
+		return this.lines.reduce((s, l) => s + this.line_rate(l) * flt(l.qty) - this.line_discount(l) - this.scheme_estimate(l), 0);
+	}
+
+	// ------------------------------------------------------------------ promotional schemes
+	// Each business's own pricing engine is asked about the saved cart (read-only). What it says is shown as an
+	// estimate; the draft invoice at checkout is what counts.
+
+	scheme_key() {
+		return JSON.stringify([this.txn, this.customer ? this.customer.name : null,
+			this.lines.map((l) => [l.site_connection, l.item_code, l.uom, flt(l.qty)]).sort()]);
+	}
+
+	schemes_current() {
+		return this.schemes && this.schemes.key === this.scheme_key() ? this.schemes : null;
+	}
+
+	scheme_of(l) {
+		const s = this.schemes_current();
+		if (!s || !s.data) return null;
+		return (s.data.lines || []).find((x) => x.site_connection === l.site_connection && x.item_code === l.item_code && x.uom === l.uom) || null;
+	}
+
+	// A price scheme's discount on a line, from the business's answer. Nil for free-item schemes and unknown lines.
+	scheme_estimate(l) {
+		const sch = this.scheme_of(l);
+		if (!sch || !sch.rules.length || l.discount_type || sch.kind !== "Price") return 0;
+		const value = this.line_rate(l) * flt(l.qty);
+		if (flt(sch.discount_percentage)) return flt(value * flt(sch.discount_percentage) / 100, 2);
+		if (flt(sch.discount_per_unit)) return Math.min(flt(sch.discount_per_unit * flt(l.qty), 2), value);
+		if (sch.special_rate != null && flt(sch.special_rate) < this.line_rate(l)) return flt((this.line_rate(l) - flt(sch.special_rate)) * flt(l.qty), 2);
+		return 0;
+	}
+
+	load_schemes(refresh) {
+		clearTimeout(this.scheme_timer);
+		if (!this.txn || !this.lines.length) {
+			this.schemes = null;
+			return Promise.resolve();
+		}
+		const key = this.scheme_key();
+		const seq = (this.scheme_seq = (this.scheme_seq || 0) + 1);
+		this.schemes = { key, loading: true, data: this.schemes && this.schemes.data && this.schemes.key === key ? this.schemes.data : null };
+		this.render_cart();
+		// Quiet: a failed check must not interrupt the cashier; the cart says offers could not be checked.
+		return this.S.get("checkout.scheme_preview", { transaction: this.txn, refresh: refresh ? 1 : 0 }, { silent: true })
+			.then((data) => {
+				if (seq !== this.scheme_seq) return;
+				this.schemes = { key, data };
+			})
+			.catch(() => {
+				if (seq !== this.scheme_seq) return;
+				this.schemes = { key, error: __("Offers could not be checked. The businesses still apply their schemes at checkout.") };
+			})
+			.finally(() => {
+				if (seq === this.scheme_seq) this.render_cart();
+			});
+	}
+
+	scheme_line_html(l) {
+		const S = this.S;
+		const sch = this.scheme_of(l);
+		if (!sch) return "";
+		const parts = [];
+		if (sch.rules.length) {
+			const names = sch.schemes.map((s) => `<b>${S.esc(s.title)}</b>${s.text ? " · " + S.esc(s.text) : ""}`).join("; ");
+			const free = (sch.free || []).map((f) => `<span class="spos-free-chip">+ ${S.esc(flt(f.qty))} ${S.esc(f.uom || "")} ${S.esc(f.item_name)} ${__("free")}</span>`).join(" ");
+			const est = this.scheme_estimate(l);
+			parts.push(`<div class="spos-scheme"><span class="spos-offer-tag">${__("Scheme")}</span> ${names}
+				${est ? `<span class="spos-scheme-amt">− ${S.money(est, l.currency)} ${__("(estimate)")}</span>` : ""} ${free}</div>`);
+		}
+		if (sch.conflict) parts.push(`<div class="spos-error-text spos-xs">${S.esc(sch.conflict)}</div>`);
+		if (sch.hint) parts.push(`<div class="spos-scheme-hint">${S.esc(sch.hint.text)}</div>`);
+		return parts.join("");
+	}
+
+	scheme_site_html(site) {
+		const S = this.S;
+		const s = this.schemes_current();
+		if (!s || !s.data) return "";
+		const info = (s.data.sites || []).find((x) => x.site_connection === site);
+		if (!info) return "";
+		const out = [];
+		if (info.status !== "ok") out.push(`<div class="spos-scheme-off">${__("Offers unavailable")}: ${S.esc(info.message || "")}</div>`);
+		else if (info.rules_status === "unavailable") out.push(`<div class="spos-scheme-off">${__("Offer list unavailable on {0}; its schemes still apply at checkout.", [S.esc(info.site_name)])}</div>`);
+		(info.bill_offers || []).forEach((o) => out.push(`<div class="spos-scheme spos-xs"><span class="spos-offer-tag">${__("Bill offer")}</span>
+			<b>${S.esc(o.title)}</b>${o.text ? " · " + S.esc(o.text) : ""}${o.restricted ? " · " + __("for some customers") : ""}</div>`));
+		if (info.bill_discount_conflict) out.push(`<div class="spos-error-text spos-xs">${S.esc(info.bill_discount_conflict)}</div>`);
+		return out.join("");
+	}
+
+	scheme_meta_html() {
+		const S = this.S;
+		const s = this.schemes;
+		if (!this.txn || !this.lines.length || !s) return "";
+		const current = this.schemes_current();
+		const text = s.error && current ? S.esc(s.error)
+			: !current || s.loading ? __("Checking offers with each business…")
+			: __("Offers checked at {0}. Final amounts are set by each business at checkout.", [S.esc(frappe.datetime.str_to_user(s.data.refreshed_at).split(" ").pop())]);
+		return `<div class="spos-scheme-meta spos-muted spos-xs">${text} <a href="#" class="spos-scheme-refresh" role="button">${__("Refresh offers")}</a></div>`;
 	}
 
 	bill_estimate() {
@@ -550,7 +674,7 @@ class SposTerminal {
 	}
 
 	line_total(l) {
-		return this.line_rate(l) * flt(l.qty) - this.line_discount(l);
+		return this.line_rate(l) * flt(l.qty) - this.line_discount(l) - this.scheme_estimate(l);
 	}
 
 	render_cart() {
@@ -567,10 +691,11 @@ class SposTerminal {
 						const sub = rows.reduce((s, [l]) => s + this.line_total(l), 0);
 						return `<div class="spos-site-group">
 							<div class="spos-site-group-head">${S.site_badge(first.site_name, first.site_connection)}<span>${S.money(sub, first.currency)}</span></div>
+							${this.scheme_site_html(first.site_connection)}
 							${rows.map(([l, i]) => this.line_html(l, i)).join("")}
 						</div>`;
 					})
-					.join("")
+					.join("") + this.scheme_meta_html()
 			);
 		}
 		const qty = this.lines.reduce((s, l) => s + flt(l.qty), 0);
@@ -581,7 +706,10 @@ class SposTerminal {
 		const single = Object.keys(by_currency).length <= 1;
 		if (single && bill_disc) Object.keys(by_currency).forEach((c) => (by_currency[c] -= bill_disc));
 		const subtotal = this.lines.reduce((s, l) => s + this.line_rate(l) * flt(l.qty), 0);
-		this.$body.find(".spos-disc-row").toggleClass("spos-hide", !(item_disc || bill_disc));
+		const scheme_disc = this.lines.reduce((s, l) => s + this.scheme_estimate(l), 0);
+		this.$body.find(".spos-disc-row").toggleClass("spos-hide", !(item_disc || bill_disc || scheme_disc));
+		this.$body.find(".spos-scheme-row").toggleClass("spos-hide", !scheme_disc);
+		this.$body.find(".spos-scheme-disc").html(`− ${S.money(scheme_disc)}`);
 		this.$body.find(".spos-subtotal").html(S.money(subtotal));
 		this.$body.find(".spos-item-disc").html(item_disc ? `− ${S.money(item_disc)}` : S.money(0));
 		const b = this.bill_discount;
@@ -603,10 +731,13 @@ class SposTerminal {
 		const uoms = l.uoms.length > 1
 			? `<select class="form-control spos-uom">${l.uoms.map((u) => `<option ${u.uom === l.uom ? "selected" : ""} value="${S.esc(u.uom)}">${S.esc(u.uom)}</option>`).join("")}</select>`
 			: `<span>${S.esc(l.uom)}</span>`;
+		const sch = this.scheme_of(l);
+		const locked = sch && sch.rules.length && !l.discount_type;
 		const disc = this.profile.allow_discount
-			? `<button class="btn btn-default btn-xs spos-disc-btn">${l.discount_type ? __("Edit discount") : __("Discount")}</button>`
+			? `<button class="btn btn-default btn-xs spos-disc-btn ${locked ? "spos-disc-locked" : ""}" ${locked ? `aria-disabled="true" title="${S.esc(__("A scheme applies to this line; a manual discount cannot be added."))}"` : ""}>${
+				l.discount_type ? __("Edit discount") : locked ? __("Scheme applies") : __("Discount")}</button>`
 			: "";
-		const off = this.line_discount(l);
+		const off = this.line_discount(l) + this.scheme_estimate(l);
 		const chip = l.discount_type
 			? `<span class="spos-disc-chip" title="${S.esc(l.discount_reason || "")}">${l.discount_type === "Percentage" ? "−" + S.esc(flt(l.discount_value)) + "%" : "− " + S.money(off, l.currency)}</span>`
 			: "";
@@ -622,6 +753,7 @@ class SposTerminal {
 			</div>
 			<div class="spos-line-total">${was}${S.money(this.line_total(l), l.currency)}</div>
 			<div class="spos-line-tools">${uoms}${disc}${chip}${low}<a class="spos-remove text-danger" role="button" tabindex="0">${__("Remove")}</a></div>
+			${this.scheme_line_html(l)}
 		</div>`;
 	}
 
@@ -663,7 +795,9 @@ class SposTerminal {
 				this.txn = r.name;
 				localStorage.setItem(this.storage_key(), r.name);
 				this.render_cart();
-				if (this.customer_sites_key() !== this.customer_key) this.customer_preparing = this.prepare_customer();
+				// Ask the businesses about their schemes for exactly what was saved (once the cashier pauses).
+				clearTimeout(this.scheme_timer);
+				if (!this.schemes_current() || this.schemes.error) this.scheme_timer = setTimeout(() => this.load_schemes(false), 400);
 			} catch (e) {
 				// The server refused the cart (item gone, site disabled...): reload what the server holds.
 				if (this.txn) await this.restore(this.txn, true);
@@ -715,8 +849,8 @@ class SposTerminal {
 			this.customer = cart.customer ? { name: cart.customer, customer_name: cart.customer_name } : null;
 			localStorage.setItem(this.storage_key(), cart.name);
 			this.render_cart();
-			this.render_customer();
-			this.customer_preparing = this.prepare_customer();
+			this.load_customer_sites();
+			this.load_schemes(false);
 		} catch (e) {
 			localStorage.removeItem(this.storage_key());
 			this.reset_cart();
@@ -728,6 +862,8 @@ class SposTerminal {
 		this.bill_discount = null;
 		this.txn = null;
 		this.customer = null;
+		this.schemes = null;
+		clearTimeout(this.scheme_timer);
 		this.$body.find(".spos-cust-sites").empty();
 		if (this.profile) localStorage.removeItem(this.storage_key());
 		this.render_cart();
@@ -1080,21 +1216,34 @@ class SposTerminal {
 					cols: [{ label: __("Item") }, { label: __("Qty"), cls: "text-right" }, { label: __("Price"), cls: "text-right" }, { label: __("Disc"), cls: "text-right" },
 						{ label: __("Rate"), cls: "text-right" }, { label: __("Amount"), cls: "text-right" }],
 					rows: s.items.map((i) => [
-						`${S.esc(i.item_name)}<div class="spos-muted">${S.esc(i.item_code)}</div>`,
+						`${S.esc(i.item_name)}<div class="spos-muted">${S.esc(i.item_code)}</div>${(i.schemes || []).length
+							? `<div class="spos-scheme spos-xs"><span class="spos-offer-tag">${__("Scheme")}</span> ${i.schemes.map((x) => S.esc(x.title)).join(", ")}</div>` : ""}`,
 						`${S.esc(i.qty)} ${S.esc(i.uom)}`,
 						i.price_list_rate != null && flt(i.price_list_rate) !== flt(i.rate) ? `<span class="spos-was">${S.money(i.price_list_rate, s.currency)}</span>` : S.money(i.price_list_rate != null ? i.price_list_rate : i.rate, s.currency),
-						disc_label(i),
+						flt(i.scheme_discount) ? `${__("Scheme")} ${S.money(flt(i.price_list_rate) - flt(i.rate), s.currency)}` : disc_label(i),
 						S.money(i.rate, s.currency),
 						S.money(i.amount, s.currency),
-					]),
+					]).concat((s.free_items || []).map((f) => [
+						`${S.esc(f.item_name)} <span class="spos-free-chip">${__("Free")}</span><div class="spos-muted">${S.esc(f.item_code)}${(f.schemes || []).length
+							? " · " + f.schemes.map((x) => S.esc(x.title)).join(", ") : ""}</div>`,
+						`${S.esc(flt(f.qty))} ${S.esc(f.uom || "")}`,
+						"",
+						"",
+						S.money(f.rate, s.currency),
+						S.money(f.amount, s.currency),
+					])),
 				});
 				const row = (label, value, cls = "") => `<div class="${cls}"><span>${label}</span><span>${value}</span></div>`;
 				const gst = [["CGST", s.cgst], ["SGST", s.sgst], ["IGST", s.igst], [__("Other taxes"), s.other_tax]]
 					.filter(([, v]) => flt(v)).map(([k, v]) => row(k, S.money(v, s.currency))).join("");
 				const summary = `<div class="spos-preview-sum">
 					${row(__("Original subtotal"), S.money(s.gross_total, s.currency))}
-					${flt(s.item_discount_total) ? row(__("Item discounts"), "− " + S.money(s.item_discount_total, s.currency)) : ""}
-					${flt(s.bill_discount_amount) ? row(__("Bill discount share"), "− " + S.money(s.bill_discount_amount, s.currency)) : ""}
+					${flt(s.scheme_item_discount_total) ? row(__("Item scheme discounts"), "− " + S.money(s.scheme_item_discount_total, s.currency)) : ""}
+					${flt(s.item_discount_total) ? row(__("Manual item discounts"), "− " + S.money(s.item_discount_total, s.currency)) : ""}
+					${flt(s.scheme_discount_amount) ? row(__("Bill scheme discount") + ((s.bill_schemes || []).length ? ` <span class="spos-muted">(${s.bill_schemes.map((x) => S.esc(x.title)).join(", ")})</span>` : ""),
+						"− " + S.money(s.scheme_discount_amount, s.currency)) : ""}
+					${flt(s.bill_discount_amount) ? row(__("Manual bill discount share"), "− " + S.money(s.bill_discount_amount, s.currency)) : ""}
+					${(s.free_items || []).length ? row(__("Free items"), S.esc(s.free_items.map((f) => `${flt(f.qty)} ${f.uom || ""} ${f.item_name}`.replace(/\s+/g, " ")).join(", "))) : ""}
 					${row(__("Taxable amount"), S.money(s.net_total, s.currency))}
 					${gst}
 					${row(__("Total tax"), S.money(s.total_taxes, s.currency))}
@@ -1113,11 +1262,14 @@ class SposTerminal {
 			.join("");
 		const totals = Object.entries(preview.totals_by_currency || {}).map(([c, v]) => S.money(v, c)).join(" + ");
 		const disc = preview.discounts || {};
-		const disc_html = flt(disc.discount_total) ? `<div class="spos-preview-disc">
+		const scheme_total = flt(disc.scheme_item_discount_total) + flt(disc.scheme_discount_amount);
+		const disc_html = flt(disc.discount_total) || scheme_total || flt(disc.free_item_count) ? `<div class="spos-preview-disc">
 			<span>${__("Original subtotal")}: ${S.money(disc.gross_total)}</span>
-			<span>${__("Item discounts")}: − ${S.money(disc.item_discount_total)}</span>
-			<span>${__("Bill discount")}${disc.bill_discount && disc.bill_discount.discount_type === "Percentage" ? ` (${S.esc(flt(disc.bill_discount.discount_value))}%)` : ""}: − ${S.money(disc.bill_discount_amount)}</span>
-			<b>${__("Total discount")}: − ${S.money(disc.discount_total)}</b></div>` : "";
+			${scheme_total ? `<span>${__("Scheme discounts")}: − ${S.money(scheme_total)}</span>` : ""}
+			${flt(disc.free_item_count) ? `<span>${__("Free items")}: ${S.esc(disc.free_item_count)}</span>` : ""}
+			${flt(disc.item_discount_total) ? `<span>${__("Manual item discounts")}: − ${S.money(disc.item_discount_total)}</span>` : ""}
+			${flt(disc.bill_discount_amount) ? `<span>${__("Manual bill discount")}${disc.bill_discount && disc.bill_discount.discount_type === "Percentage" ? ` (${S.esc(flt(disc.bill_discount.discount_value))}%)` : ""}: − ${S.money(disc.bill_discount_amount)}</span>` : ""}
+			${flt(disc.discount_total) ? `<b>${__("Total manual discount")}: − ${S.money(disc.discount_total)}</b>` : ""}</div>` : "";
 		d.fields_dict.body.$wrapper.html(`
 			${body}
 			${disc_html}
