@@ -5,15 +5,20 @@
 
 Every remote site is a fake (tests/fake_site.py); nothing here reaches a real ERPNext site."""
 
+import json
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import UnitTestCase
 
 from sanvidhi_pos.api import customers as customers_api
 from sanvidhi_pos.services import checkout_service, customer_service
 from sanvidhi_pos.services.customer_service import CustomerBusyError, _claim, _save_mapping
-from sanvidhi_pos.tests.utils import ASFSL, CASHIER, MANAGER, PROFILE, SAI, SanvidhiTestCase
+from sanvidhi_pos.tests.utils import ASFSL, CASHIER, MANAGER, OTHER_CASHIER, PROFILE, SAI, SanvidhiTestCase, make_profile
 from sanvidhi_pos.utils.exceptions import CustomerMappingRequired, MappingExistsError, SanvidhiPOSError
+from sanvidhi_pos.utils import selection_token
 from sanvidhi_pos.utils.locks import transaction_guard
+from sanvidhi_pos.utils.selection_token import InvalidSelectionError
 from sanvidhi_pos.utils.phone import digits_query, mask, names_compatible, normalize_mobile, search_pattern
 
 MAPPING = "Sanvidhi Customer Mapping"
@@ -236,7 +241,9 @@ class TestCreation(CustomerTestCase):
 	def test_permission_refused(self):
 		self.sai.denied_doctypes.add("Customer")
 		customer = self.local()
-		self.assertEqual(self.states(customer), ("created", "off"))
+		row = self.ensure(customer)[SAI]
+		self.assertEqual((self.ensure(customer)[ASFSL]["state"], row["state"]), ("linked", "denied"))
+		self.assertIn("read access to Customer", row["message"])
 		self.assertEqual(self.sai.created_customers(), [])
 
 	def test_rejected_create_fails_and_is_retried(self):
@@ -442,8 +449,9 @@ class TestCartScope(CustomerTestCase):
 		r = self.prepare(txn)
 		self.assertEqual(r["rows"][0]["state"], "choose")
 		with self.assertRaises(frappe.PermissionError):
-			customers_api.resolve_customer_match(txn.name, SAI, "CUST-SAI-01")
-		self.assertEqual(customers_api.resolve_customer_match(txn.name, ASFSL, "CUST-ASF-01")["state"], "linked")
+			customers_api.resolve_customer_match(txn.name, SAI, r["rows"][0]["candidates"][0]["token"])
+		self.assertEqual(customers_api.resolve_customer_match(txn.name, ASFSL, r["rows"][0]["candidates"][0]["token"])["state"], "linked")
+		self.assertEqual(self.mapping(self.customer, ASFSL).remote_customer, "CUST-ASF-01")
 		self.assertTrue(self.prepare(txn)["ready"])
 
 
@@ -532,3 +540,212 @@ class TestCheckout(CustomerTestCase):
 		self.assertFalse(preview["ready"])
 		self.assertIn("pending", preview["sites"][0]["error"])
 		self.assertEqual(self.sai.invoices(), [])
+
+
+class TestSelectionTokens(CustomerTestCase):
+	"""The counter never receives a business's customer ID; it chooses with tokens only the server can read."""
+
+	def setUp(self):
+		super().setUp()
+		self.asfsl.add_customer("A-RAVI", "Ravi Kumar", mobile_no="+91 98765 43210")
+		frappe.set_user(CASHIER)
+
+	def search(self, q=MOBILE, profile=PROFILE):
+		return customers_api.find_customers(q, profile)
+
+	def test_search_response_has_no_business_id(self):
+		r = self.search()
+		self.assertEqual(len(r["results"]), 1)
+		self.assertNotIn("A-RAVI", json.dumps(r, default=str))
+		self.assertEqual(r["results"][0]["mobile_no"], "+91 98765 43210")  # the number the cashier typed
+		self.assertEqual(self.search("ravi")["results"][0]["mobile_no"], "••••••3210")  # found by name: masked
+
+	def test_selection_with_a_token(self):
+		hit = self.search()["results"][0]
+		local = customers_api.select_customer(json.dumps(hit["sources"]), PROFILE)
+		self.assertEqual(self.mapping(local["name"], ASFSL).remote_customer, "A-RAVI")
+
+	def test_expired_token(self):
+		hit = self.search()["results"][0]
+		later = selection_token._now() + selection_token.TTL_SECONDS + 5
+		with patch("sanvidhi_pos.utils.selection_token._now", return_value=later), self.assertRaises(InvalidSelectionError):
+			customers_api.select_customer(json.dumps(hit["sources"]), PROFILE)
+
+	def test_token_of_another_user(self):
+		hit = self.search()["results"][0]
+		frappe.set_user(OTHER_CASHIER)
+		with self.assertRaises(InvalidSelectionError):
+			customers_api.select_customer(json.dumps(hit["sources"]), PROFILE)
+
+	def test_token_with_another_profile(self):
+		frappe.set_user("Administrator")
+		make_profile("SPOS Second Counter", [ASFSL, SAI], [CASHIER])
+		frappe.set_user(CASHIER)
+		hit = self.search()["results"][0]
+		with self.assertRaises(InvalidSelectionError):
+			customers_api.select_customer(json.dumps(hit["sources"]), "SPOS Second Counter")
+
+	def test_tampered_token(self):
+		token = self.search()["results"][0]["sources"][0]["token"]
+		for bad in (token[:-2] + ("AA" if token[-2:] != "AA" else "BB"), token[::-1], "x" * 100, "", None):
+			with self.subTest(bad=str(bad)[:12]), self.assertRaises(InvalidSelectionError):
+				customers_api.select_customer(json.dumps([{"site_connection": ASFSL, "token": bad}]), PROFILE)
+
+	def test_a_bare_business_id_is_refused(self):
+		with self.assertRaises(InvalidSelectionError):
+			customers_api.select_customer(json.dumps([{"site_connection": ASFSL, "remote_customer": "A-RAVI"}]), PROFILE)
+		with self.assertRaises(InvalidSelectionError):
+			customers_api.select_customer(json.dumps(["A-RAVI"]), PROFILE)
+		txn = self.cart([{"site_connection": ASFSL, "item_code": "SEED-001", "qty": 1}], customer=self.customer)
+		with self.assertRaises(InvalidSelectionError):
+			customers_api.resolve_customer_match(txn.name, ASFSL, "CUST-ASF-01")
+		for call in (lambda: customers_api.link_remote_customer(self.customer, ASFSL, "CUST-ASF-01", PROFILE),
+				lambda: customers_api.search_remote_customers(ASFSL, "SPOS", PROFILE),
+				lambda: customers_api.create_remote_customer(self.customer, ASFSL, PROFILE)):
+			with self.assertRaises(frappe.PermissionError):
+				call()
+		self.assertIsNone(self.mapping(self.customer, ASFSL))
+
+	def test_candidates_and_their_tokens(self):
+		txn = self.cart([{"site_connection": ASFSL, "item_code": "SEED-001", "qty": 1}], customer=self.customer)
+		r = customers_api.prepare_customer(txn.name)
+		self.assertNotIn("CUST-ASF-01", json.dumps(r, default=str))
+		token = r["rows"][0]["candidates"][0]["token"]
+		# Bound to this cart and its customer: another cart of the same cashier cannot use it.
+		other = self.cart([{"site_connection": ASFSL, "item_code": "SEED-001", "qty": 1}], customer=self.customer)
+		with self.assertRaises(InvalidSelectionError):
+			customers_api.resolve_customer_match(other.name, ASFSL, token)
+		row = customers_api.resolve_customer_match(txn.name, ASFSL, token)
+		self.assertEqual(row["state"], "linked")
+		self.assertNotIn("CUST-ASF-01", json.dumps(row, default=str))
+
+	def test_errors_name_no_business_id(self):
+		txn = self.cart([{"site_connection": ASFSL, "item_code": "SEED-001", "qty": 1}], customer=self.customer)
+		token = customers_api.prepare_customer(txn.name)["rows"][0]["candidates"][0]["token"]
+		next(c for c in self.asfsl.tables["Customer"] if c["name"] == "CUST-ASF-01")["disabled"] = 1
+		with self.assertRaises(SanvidhiPOSError) as caught:
+			customers_api.resolve_customer_match(txn.name, ASFSL, token)
+		self.assertNotIn("CUST-ASF-01", str(caught.exception))
+		# A linked customer that vanished: the cashier's rows carry no reference either.
+		frappe.set_user("Administrator")
+		customer_service.map_customer(self.customer, SAI, "CUST-SAI-01")
+		next(c for c in self.sai.tables["Customer"] if c["name"] == "CUST-SAI-01")["disabled"] = 1
+		frappe.set_user(CASHIER)
+		txn2 = self.cart([{"site_connection": SAI, "item_code": "TOOL-001", "qty": 1}], customer=self.customer)
+		self.assertNotIn("CUST-SAI-01", json.dumps(customers_api.prepare_customer(txn2.name), default=str))
+
+	def test_manager_links_by_hand(self):
+		frappe.set_user(MANAGER)
+		rows = customers_api.search_remote_customers(SAI, "SPOS")
+		row = next(r for r in rows if r["name"] == "CUST-SAI-01")  # managers see the business's references
+		customers_api.link_remote_customer(self.customer, SAI, token=row["token"])
+		self.assertEqual(self.mapping(self.customer, SAI).remote_customer, "CUST-SAI-01")
+		frappe.set_user(CASHIER)
+		with self.assertRaises(frappe.PermissionError):  # the tool stays a manager's
+			customers_api.link_remote_customer(self.customer, SAI, token=row["token"])
+		with self.assertRaises(InvalidSelectionError):  # and a manager's token is the manager's
+			selection_token.redeem(row["token"], selection_token.LINK, site=SAI)
+
+
+class TestCheckoutVerifiesEachBusiness(CustomerTestCase):
+	"""A Linked mapping counts only after the business confirmed the customer in this checkout."""
+
+	def two_business_cart(self, customer=None):
+		return self.cart([{"site_connection": ASFSL, "item_code": "SEED-001", "qty": 1}, {"site_connection": SAI, "item_code": "TOOL-001", "qty": 1}],
+			customer=customer or self.customer)
+
+	def sites(self, preview):
+		return {s["site_connection"]: s for s in preview["sites"]}
+
+	def test_lookup_timeout_blocks_that_business_only_then_recovers(self):
+		self.map_customer()
+		txn = self.two_business_cart()
+		self.sai.fail("frappe.client.get_list", "timeout")  # SAI's check of the linked customer
+		preview = checkout_service.prepare(txn.name)
+		sites = self.sites(preview)
+		self.assertFalse(preview["ready"])
+		self.assertIsNone(sites[ASFSL]["error"])
+		self.assertEqual(sites[SAI]["error_type"], "Customer")
+		self.assertIn("could not be reached", sites[SAI]["error"])
+		self.assertEqual(len(self.asfsl.invoices()), 1)
+		self.assertEqual(self.sai.invoices(), [])
+		m = self.mapping(self.customer, SAI)
+		self.assertEqual((m.status, m.remote_customer), ("Linked", "CUST-SAI-01"))  # history kept
+		# SAI answers again: the same customer is used, nothing is created.
+		checkout_service.back_to_cart(txn.name)
+		preview = checkout_service.prepare(txn.name)
+		self.assertTrue(preview["ready"], preview)
+		self.assertEqual(self.sai.invoices()[-1]["customer"], "CUST-SAI-01")
+		self.assertEqual(self.sai.created_customers() + self.asfsl.created_customers(), [])
+
+	def test_permission_refused_is_not_proof(self):
+		self.map_customer()
+		self.sai.denied_doctypes.add("Customer")
+		preview = checkout_service.prepare(self.two_business_cart().name)
+		sites = self.sites(preview)
+		self.assertEqual(sites[SAI]["error_type"], "Customer")
+		self.assertIn("read access to Customer", sites[SAI]["error"])
+		self.assertEqual(self.sai.invoices(), [])
+		self.assertIsNone(sites[ASFSL]["error"])
+		self.assertEqual(self.mapping(self.customer, SAI).status, "Linked")
+
+	def test_verified_link_is_used(self):
+		self.map_customer()
+		frappe.db.set_value(MAPPING, {"customer": self.customer}, "verified_on", None)
+		preview = checkout_service.prepare(self.two_business_cart().name)
+		self.assertTrue(preview["ready"], preview)
+		self.assertTrue(all(frappe.db.get_all(MAPPING, filters={"customer": self.customer}, pluck="verified_on")))
+		self.assertEqual((self.asfsl.invoices()[-1]["customer"], self.sai.invoices()[-1]["customer"]), ("CUST-ASF-01", "CUST-SAI-01"))
+
+	def test_a_busy_customer_blocks_with_a_clear_message(self):
+		self.map_customer()
+		with transaction_guard(f"customer:{self.customer}", wait=0):
+			preview = checkout_service.prepare(self.two_business_cart().name)
+		self.assertFalse(preview["ready"])
+		for s in preview["sites"]:
+			self.assertEqual(s["error_type"], "Customer")
+			self.assertIn("another counter", s["error"])
+		self.assertEqual(self.asfsl.invoices() + self.sai.invoices(), [])
+
+	def test_counter_retry_asks_only_the_business_that_is_not_ready(self):
+		customer = self.local()
+		txn = self.two_business_cart(customer)
+		self.sai.down = True
+		r = customers_api.prepare_customer(txn.name)
+		self.assertEqual({x["site_connection"]: x["state"] for x in r["rows"]}, {ASFSL: "created", SAI: "unavailable"})
+		self.sai.down = False
+		asked = len(self.asfsl.calls)
+		r = customers_api.prepare_customer(txn.name)
+		self.assertTrue(r["ready"])
+		self.assertEqual(len(self.asfsl.calls), asked)  # ASFSL confirmed moments ago: not asked again
+		self.assertEqual((len(self.asfsl.created_customers()), len(self.sai.created_customers())), (1, 1))
+
+
+class TestWalkInVerified(CustomerTestCase):
+	def walk_in_cart(self):
+		return self.cart([{"site_connection": ASFSL, "item_code": "SEED-001", "qty": 1}, {"site_connection": SAI, "item_code": "TOOL-001", "qty": 1}])
+
+	def test_ready_only_after_the_business_confirms(self):
+		txn = self.walk_in_cart()
+		self.sai.fail("frappe.client.get_list", "timeout")
+		r = customers_api.prepare_customer(txn.name)
+		self.assertFalse(r["ready"])
+		self.assertEqual({x["site_connection"]: x["state"] for x in r["rows"]}, {ASFSL: "walk_in", SAI: "unavailable"})
+		self.assertTrue(customers_api.prepare_customer(txn.name)["ready"])
+
+	def test_walk_in_that_does_not_exist_is_not_ready(self):
+		frappe.db.set_value("Sanvidhi Site Connection", SAI, "walk_in_customer", "Nobody There")
+		r = customers_api.prepare_customer(self.walk_in_cart().name)
+		self.assertEqual({x["site_connection"]: x["state"] for x in r["rows"]}, {ASFSL: "walk_in", SAI: "not_configured"})
+
+	def test_lookup_failure_at_checkout_blocks_only_that_business(self):
+		txn = self.walk_in_cart()
+		self.sai.fail("frappe.client.get_list", "timeout")
+		preview = checkout_service.prepare(txn.name)
+		sites = {s["site_connection"]: s for s in preview["sites"]}
+		self.assertFalse(preview["ready"])
+		self.assertIsNone(sites[ASFSL]["error"])
+		self.assertTrue(sites[SAI]["error"])
+		self.assertEqual(self.sai.invoices(), [])
+		self.assertEqual(self.asfsl.invoices()[-1]["customer"], "Walk-in ASFSL")
+		self.assertEqual(self.sai.created_customers() + self.asfsl.created_customers(), [])

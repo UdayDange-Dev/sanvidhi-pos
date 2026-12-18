@@ -100,6 +100,26 @@ cart, or checkout) **searches the business first**:
 After 5 attempts without a clear answer the mapping becomes **Failed**, and a manager should check the
 business before anyone tries again.
 
+## Each checkout reads the business again
+
+A Linked mapping is trusted only after the business confirmed the customer in **this** checkout:
+
+1. Checkout resolves the cart's customer on each business in the cart, reading the linked customer there.
+2. A business's invoice is prepared only when its result is *linked* or *created*, with a customer ID, and that
+   ID is still the mapping's.
+3. If the read fails, the mapping **stays Linked** (its history is kept) but that business gets no draft:
+   - a timeout or 5xx: *Not reachable*, "… could not be reached. Please retry before checkout.";
+   - a permission error: *No permission*, "The POS is not allowed to read customers on … A manager must give its
+     integration user read access to Customer." A refusal is never taken as proof that the customer exists.
+4. The other businesses go ahead. When the business answers again, the same customer is used; nothing is
+   created.
+
+The counter's **Retry** does not read again a business that confirmed the customer in the last 2 minutes, so
+only the business that is not ready is asked. Checkout always reads every business.
+
+If another counter is setting the same customer up at that moment, every business in the cart is held with "…
+is being set up by another counter. Wait a moment and retry."
+
 ## Partial failure
 
 Each business is handled on its own:
@@ -122,6 +142,9 @@ The terminal runs this again whenever the cart's businesses or the customer chan
 No customer selected means a walk-in sale. This has not changed.
 
 - Each business uses the **walk-in customer configured on its own connection**.
+- The counter shows *Walk-in* (ready) only after the business confirmed that this customer exists there and is
+  enabled. A lookup that fails shows *Not reachable* or *No permission*, never Ready. Checkout reads it again.
+- Nothing is ever created for a walk-in sale.
 - If none is configured, or it no longer exists on the business or is disabled, that business is blocked:
   "No customer selected and SAI has no walk-in customer configured. Ask a manager…". The other businesses
   still go ahead.
@@ -150,6 +173,30 @@ dialog, and then reviews the checkout again. Nothing else in checkout changed.
 
 The cashier never sees business customer IDs, mappings or technical errors. Managers see the technical
 `detail` and, on the Customers page, the IDs and the manual Link/Change tool.
+
+## Selection tokens: no business IDs in the browser
+
+Wherever the counter may choose a business's customer, it gets an **opaque selection token** instead of the
+customer's ID (`utils/selection_token.py`):
+
+| Where | Token purpose | Bound to |
+|---|---|---|
+| A search result found only on businesses (`find_customers` → `sources[].token`) | `select` | user, POS profile, business |
+| A candidate to confirm (`prepare_customer`, `resolve_customer_match` → `candidates[].token`) | `match` | user, POS profile, the cart's customer, the cart, business |
+| The managers' manual link tool (`search_remote_customers` → `token`) | `link` | user, profile, business |
+
+- The token is encrypted and authenticated with Fernet, using a key derived from the site's encryption key for
+  this purpose only. The browser can neither read the customer ID inside nor change it.
+- Every token carries the business's customer and expires after **10 minutes**.
+- The server refuses a token that has expired, was altered, or is used by another user, with another profile,
+  customer, cart, business or purpose. The message never says what was inside.
+- `select_customer` and `resolve_customer_match` accept **only** tokens (or `__new__` to create). A bare
+  customer ID is refused.
+- Candidates show the name and a masked mobile number (`••••••3210`). A search result found only on businesses
+  shows its full number only when the cashier searched for that very number.
+- **The manual link tool is for managers only:** `search_remote_customers`, `link_remote_customer` and
+  `create_remote_customer` refuse anyone else. Managers still see the IDs there, and link with the token.
+- Messages a cashier can get name no business customer ID.
 
 ## Permissions needed on each business
 

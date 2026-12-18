@@ -1161,7 +1161,7 @@ class SposTerminal {
 			await this.prepare_customer();
 			on_done && on_done();
 		};
-		d.fields_dict.body.$wrapper.on("click", ".spos-cust-same", (e) => choose(cands[Number($(e.currentTarget).attr("data-i"))].name));
+		d.fields_dict.body.$wrapper.on("click", ".spos-cust-same", (e) => choose(cands[Number($(e.currentTarget).attr("data-i"))].token));
 		d.fields_dict.body.$wrapper.on("click", ".spos-cust-new", () => choose("__new__"));
 		d.show();
 	}

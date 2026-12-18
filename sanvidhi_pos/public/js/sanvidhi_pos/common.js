@@ -418,6 +418,7 @@
 		creating: [__("In progress"), "orange"],
 		failed: [__("Not ready"), "red"],
 		unavailable: [__("Not reachable"), "red"],
+		denied: [__("No permission"), "red"],
 		off: [__("Not allowed"), "gray"],
 		not_configured: [__("Not configured"), "gray"],
 		missing: [__("Not set up"), "gray"],

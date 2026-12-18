@@ -28,7 +28,7 @@ from contextlib import contextmanager
 
 import frappe
 from frappe import _
-from frappe.utils import now_datetime
+from frappe.utils import now_datetime, time_diff_in_seconds
 
 from sanvidhi_pos.integrations.erpnext_site_client import SiteClient
 from sanvidhi_pos.integrations.site_registry import get_connection, site_names_map
@@ -45,6 +45,7 @@ MAPPING_FIELDS = ["name", "site_connection", "enabled", "status", "remote_custom
 	"verified_on", "attempts", "last_error", "mobile_normalized"]
 SEARCH_TIMEOUT = 6  # seconds per business while the cashier types; a slow business is shown as unavailable
 SEARCH_LIMIT = 10
+FRESH_SECONDS = 120  # the counter's retry does not read again a customer the business confirmed this recently
 MAX_CREATE_ATTEMPTS = 5  # after this many creates without an answer, a manager looks first
 NEW = "__new__"  # a person decided: none of the candidates is this customer
 
@@ -201,11 +202,11 @@ def map_customer(customer: str, site: str, remote_customer: str, *, allow_replac
 	found = SiteClient(conn).get_list("Customer", fields=["name", "customer_name", "disabled"],
 		filters={"name": remote_customer}, limit=1, operation="Customer Lookup")
 	if not found or found[0].get("disabled"):
-		raise SanvidhiPOSError(_("Customer {0} does not exist on {1} or is disabled.").format(remote_customer, conn.site_name))
+		raise SanvidhiPOSError(_("The chosen customer no longer exists on {0} or is disabled. Search again.").format(conn.site_name))
 
 	existing = _mapping(customer, conn.name)
 	if existing and existing.status == LINKED and existing.remote_customer and existing.remote_customer != remote_customer and not allow_replace:
-		raise SanvidhiPOSError(_("{0} is already linked to {1} on {2}. A manager can change it.").format(customer, existing.remote_customer, conn.site_name))
+		raise SanvidhiPOSError(_("{0} is already linked to another customer on {1}. A manager can change it.").format(local.customer_name, conn.site_name))
 	name = _save_mapping(customer, conn.name, status=LINKED, remote_customer=remote_customer, remote_customer_name=found[0].get("customer_name"),
 		mapping_source=source, verified_on=now_datetime(), enabled=1, last_error=None, mobile_normalized=local.normalized)
 	log_operation("Customer Mapping", "Success", site=conn.name, message=f"{customer} -> {remote_customer}")
@@ -300,14 +301,16 @@ def _message(state: str, site_name: str) -> str | None:
 		"creating": _("Customer setup for {0} is already in progress. Wait a moment and retry.").format(site_name),
 		"failed": _("Customer setup for {0} did not finish. Please retry before checkout.").format(site_name),
 		"unavailable": _("{0} could not be reached. Please retry before checkout.").format(site_name),
+		"denied": _("The POS is not allowed to read customers on {0}. A manager must give its integration user read access to Customer.").format(site_name),
 		"off": _("{0} does not allow the POS to look up or create customers. Ask a manager.").format(site_name),
 		"not_configured": _("{0} is not set up for new customers (customer group and territory are missing). Ask a manager.").format(site_name),
 		"missing": _("The customer is not set up on {0} yet.").format(site_name),
 	}.get(state)
 
 
-def _row(site: str, site_name: str, state: str, *, remote_customer=None, candidates=None, detail: str | None = None) -> dict:
-	return {"site_connection": site, "site_name": site_name, "state": state, "message": _message(state, site_name),
+def _row(site: str, site_name: str, state: str, *, remote_customer=None, candidates=None, detail: str | None = None,
+		message: str | None = None) -> dict:
+	return {"site_connection": site, "site_name": site_name, "state": state, "message": message or _message(state, site_name),
 		"remote_customer": remote_customer, "candidates": candidates or [], "detail": detail}
 
 
@@ -315,34 +318,60 @@ def _safe(error) -> str:
 	return str(error)[:500]
 
 
-def _resolve_site(local, site: str, site_name: str, *, create: bool) -> dict:
-	"""Find or create one customer on one business. Called under the customer's lock."""
+def _verify_linked(local, mapping, site: str, site_name: str, client, *, fresh_seconds: int = 0) -> dict | None:
+	"""Is the business's customer of a Linked mapping still there and enabled? A row when that settles it (linked,
+	unavailable, denied); None when the customer is gone (the mapping is then Needs Verification and the caller
+	searches). A failed read never counts as proof: the mapping stays Linked for history, but the business is not
+	ready until a read succeeds."""
+	if fresh_seconds and mapping.verified_on and time_diff_in_seconds(now_datetime(), mapping.verified_on) < fresh_seconds:
+		return _row(site, site_name, "linked", remote_customer=mapping.remote_customer)  # read moments ago
+	try:
+		found = client.get_list("Customer", fields=["name", "customer_name", "disabled"], filters={"name": mapping.remote_customer},
+			limit=1, operation="Customer Lookup")
+	except RemoteSiteError as e:
+		state = "denied" if isinstance(e, RemotePermissionError) else "unavailable"
+		log_operation("Customer Mapping", "Failed", site=site, message=f"{local.name}: verification {state}: {_safe(e)}")
+		commit()
+		return _row(site, site_name, state, detail=_safe(e))
+	if found and not found[0].get("disabled"):
+		frappe.db.set_value(MAPPING, mapping.name, {"verified_on": now_datetime()}, update_modified=False)
+		return _row(site, site_name, "linked", remote_customer=mapping.remote_customer)
+	reason = _("The linked customer {0} no longer exists on {1} or is disabled.").format(mapping.remote_customer, site_name)
+	_save_mapping(local.name, site, status=VERIFY, last_error=reason, last_attempt_on=now_datetime())
+	log_operation("Customer Mapping", "Failed", site=site, message=f"{local.name}: linked customer missing")
+	commit()
+	return None
+
+
+def _resolve_site(local, site: str, site_name: str, *, create: bool, fresh_seconds: int = 0) -> dict:
+	"""Find or create one customer on one business. Called under the customer's lock.
+
+	A Linked mapping counts only after the business confirmed, in this call (or within `fresh_seconds`), that the
+	customer exists and is enabled."""
 	customer = local.name
 	mapping = _mapping(customer, site)
 	if mapping and not mapping.enabled:
 		return _row(site, site_name, "off", detail=_("The link for this business is switched off."))
+	linked = bool(mapping and mapping.status == LINKED and mapping.remote_customer)
 	try:
 		conn = get_connection(site, purpose="customers")
 	except SanvidhiPOSError as e:
-		if mapping and mapping.status == LINKED and mapping.remote_customer:
-			return _row(site, site_name, "linked", remote_customer=mapping.remote_customer)  # known, cannot be re-checked
-		return _row(site, site_name, "off", detail=str(e))
+		if not linked:
+			return _row(site, site_name, "off", detail=str(e))
+		# Customer lookup is switched off: a known link is still checked before an invoice uses it.
+		try:
+			conn = get_connection(site, purpose="invoice")
+		except SanvidhiPOSError:
+			return _row(site, site_name, "off", detail=str(e))
+		row = _verify_linked(local, mapping, site, site_name, _client(conn), fresh_seconds=fresh_seconds)
+		return row or _row(site, site_name, "choose", detail=_message("choose", site_name))
 	client = _client(conn)
 
 	# 1. A Linked mapping: still there?
-	if mapping and mapping.status == LINKED and mapping.remote_customer:
-		try:
-			found = client.get_list("Customer", fields=["name", "customer_name", "disabled"], filters={"name": mapping.remote_customer},
-				limit=1, operation="Customer Lookup")
-		except RemoteSiteError as e:
-			return _row(site, site_name, "unavailable", remote_customer=mapping.remote_customer, detail=_safe(e))
-		if found and not found[0].get("disabled"):
-			frappe.db.set_value(MAPPING, mapping.name, {"verified_on": now_datetime()}, update_modified=False)
-			return _row(site, site_name, "linked", remote_customer=mapping.remote_customer)
-		reason = _("The linked customer {0} no longer exists on {1} or is disabled.").format(mapping.remote_customer, site_name)
-		_save_mapping(customer, site, status=VERIFY, last_error=reason, last_attempt_on=now_datetime())
-		log_operation("Customer Mapping", "Failed", site=site, message=f"{customer}: linked customer missing")
-		commit()
+	if linked:
+		row = _verify_linked(local, mapping, site, site_name, client, fresh_seconds=fresh_seconds)
+		if row:
+			return row
 		mapping = _mapping(customer, site)
 
 	# 2. Search: the same answer decides for a new customer, a retry and an earlier answer that was lost.
@@ -355,7 +384,7 @@ def _resolve_site(local, site: str, site_name: str, *, create: bool) -> dict:
 		if mapping and mapping.status in (CREATING, UNKNOWN):
 			state = "unknown"
 		else:
-			state = "off" if isinstance(e, RemotePermissionError) else "unavailable"
+			state = "denied" if isinstance(e, RemotePermissionError) else "unavailable"
 		return _row(site, site_name, state, detail=_safe(e))
 
 	if mapping and mapping.status == VERIFY:
@@ -443,20 +472,23 @@ def _create(local, conn, client, site_name: str, mapping) -> dict:
 	return _row(site, site_name, "created", remote_customer=created)
 
 
-def ensure_everywhere(customer: str, sites: list[str], *, create: bool = True) -> list[dict]:
+def ensure_everywhere(customer: str, sites: list[str], *, create: bool = True, fresh_seconds: int = 0) -> list[dict]:
 	"""Find or create the customer on each of the given businesses (callers pass the businesses in the cart).
 	One result per business; a failure on one does not undo or stop the others, and running it again only does
 	what is missing.
 
 	state: linked, created, choose (a person must confirm who it is), unknown (an earlier create got no answer:
-	retry searches first), creating, failed, unavailable, off, not_configured, missing (create=False)."""
+	retry searches first), creating, failed, unavailable, denied, off, not_configured, missing (create=False).
+
+	fresh_seconds: a Linked customer the business confirmed this recently is not read again (the counter's
+	retry); checkout passes 0, so every invoice is prepared against a customer read in that same checkout."""
 	local = _local(customer)
 	names, out = site_names_map(sites), []
 	with _customer_lock(customer, local.customer_name):
 		commit()
 		for site in sites:
 			try:
-				out.append(_resolve_site(local, site, names.get(site, site), create=create))
+				out.append(_resolve_site(local, site, names.get(site, site), create=create, fresh_seconds=fresh_seconds))
 			except (RemoteSiteError, SanvidhiPOSError) as e:
 				log_operation("Customer Mapping", "Failed", site=site, message=f"{customer}: {e}")
 				commit()
@@ -671,6 +703,29 @@ def verify_walk_in(client, conn) -> None:
 	if not found or found[0].get("disabled"):
 		raise CustomerMappingRequired(_("The walk-in customer set for {0} does not exist there or is disabled. Ask a manager to fix the connection.").format(
 			conn.site_name))
+
+
+def check_walk_in(site: str) -> dict:
+	"""A sale without a customer on this business: its configured walk-in customer, read on the business. Ready
+	(walk_in) only when it exists there and is enabled; nothing is ever created for a walk-in sale."""
+	site_name = site_names_map([site]).get(site, site)
+	try:
+		conn = get_connection(site, purpose="invoice")
+	except SanvidhiPOSError as e:
+		return _row(site, site_name, "off", detail=str(e), message=_("{0} cannot take invoices from the POS right now. Ask a manager.").format(site_name))
+	if not conn.walk_in_customer:
+		return _row(site, site_name, "not_configured",
+			message=_("{0} has no walk-in customer configured. Ask a manager, or choose a customer.").format(site_name))
+	try:
+		found = _client(conn, SEARCH_TIMEOUT).get_list("Customer", fields=["name", "disabled"], filters={"name": conn.walk_in_customer}, limit=1,
+			operation="Customer Lookup")
+	except RemoteSiteError as e:
+		state = "denied" if isinstance(e, RemotePermissionError) else "unavailable"
+		return _row(site, site_name, state, detail=_safe(e))
+	if not found or found[0].get("disabled"):
+		return _row(site, site_name, "not_configured",
+			message=_("The walk-in customer set for {0} does not exist there or is disabled. Ask a manager, or choose a customer.").format(site_name))
+	return _row(site, site_name, "walk_in")
 
 
 def parse_sources(value) -> list[dict]:

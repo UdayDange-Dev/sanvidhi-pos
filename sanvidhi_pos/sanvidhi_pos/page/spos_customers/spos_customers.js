@@ -144,7 +144,7 @@ class SposCustomers {
 				<td class="text-right"><button class="btn btn-xs btn-default" data-i="${i}">${__("Link")}</button></td></tr>`).join("")}</table>`
 			: S.empty_state(__("No matching customer on this business.")));
 		$res.on("click", "button[data-i]", async (e) => {
-			await S.call("customers.link_remote_customer", { customer: this.customer.name, site_connection: site, remote_customer: rows[Number($(e.currentTarget).attr("data-i"))].name }, { freeze: true });
+			await S.call("customers.link_remote_customer", { customer: this.customer.name, site_connection: site, token: rows[Number($(e.currentTarget).attr("data-i"))].token }, { freeze: true });
 			d.hide();
 			this.open(this.customer);
 		});

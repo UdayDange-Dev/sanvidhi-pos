@@ -35,7 +35,7 @@ from sanvidhi_pos.services.customer_service import resolve_remote_customer
 from sanvidhi_pos.services.product_service import live_stock
 from sanvidhi_pos.utils.audit import log_operation
 from sanvidhi_pos.utils.db import commit
-from sanvidhi_pos.utils.exceptions import InvalidStateError, RemoteSiteError, SanvidhiPOSError
+from sanvidhi_pos.utils.exceptions import InvalidStateError, RemoteSiteError, SanvidhiPOSError, CustomerMappingRequired
 from sanvidhi_pos.utils.idempotency import preview_hash
 from sanvidhi_pos.utils.locks import guarded
 from sanvidhi_pos.utils.permissions import require_transaction_access
@@ -83,10 +83,9 @@ def prepare(transaction: str) -> dict:
 		if batch.site_connection not in groups and batch.status != "Submitted":
 			invoice_service.discard_batch(batch.name)
 
-	if kind == "Sale" and txn.customer:
-		_resolve_customer(txn, list(groups))
+	resolved = _resolve_customer(txn, list(groups)) if kind == "Sale" and txn.customer else {}
 	for site, rows in groups.items():
-		_prepare_site(txn, site, rows, kind)
+		_prepare_site(txn, site, rows, kind, resolved.get(site))
 	if kind == "Sale":
 		_apply_bill_discount(txn, groups)
 
@@ -105,7 +104,7 @@ def prepare(transaction: str) -> dict:
 	return build_preview(txn)
 
 
-def _prepare_site(txn, site: str, rows: list, kind: str) -> None:
+def _prepare_site(txn, site: str, rows: list, kind: str, resolution: dict | None = None) -> None:
 	batch = None
 	try:
 		conn = get_connection(site, purpose="invoice")
@@ -117,7 +116,11 @@ def _prepare_site(txn, site: str, rows: list, kind: str) -> None:
 		client = SiteClient(conn, transaction=txn.name, batch=batch.name)
 
 		if kind == "Sale":
+			if txn.customer:
+				_require_resolved(txn, conn, resolution)
 			batch.remote_customer = resolve_remote_customer(txn.customer, conn)
+			if txn.customer and resolution["remote_customer"] != batch.remote_customer:
+				raise CustomerMappingRequired(_("The customer on {0} changed while this checkout was prepared. Review again.").format(conn.site_name))
 			if not txn.customer:
 				customer_service.verify_walk_in(client, conn)
 			_check_stock(client, conn, rows)
@@ -164,15 +167,24 @@ def _prepare_site(txn, site: str, rows: list, kind: str) -> None:
 			commit()
 
 
-def _resolve_customer(txn, sites: list[str]) -> None:
-	"""Find or create the cart's customer on exactly the businesses in the cart. What is not resolved is reported
-	per business by resolve_remote_customer: that business gets no draft, the others go on."""
-	from sanvidhi_pos.utils.locks import TransactionBusyError
-
+def _resolve_customer(txn, sites: list[str]) -> dict:
+	"""Find or create the cart's customer on exactly the businesses in the cart, reading each business now: a
+	Linked mapping counts only after the business confirmed in this checkout that the customer exists and is
+	enabled. One result per business; a business without a ready result gets no draft (_require_resolved), the
+	others go on."""
 	try:
-		customer_service.ensure_everywhere(txn.customer, sites)
-	except (TransactionBusyError, SanvidhiPOSError) as e:
+		rows = customer_service.ensure_everywhere(txn.customer, sites)
+	except SanvidhiPOSError as e:  # another counter is setting the customer up: nothing is ready yet
 		log_operation("Customer Mapping", "Failed", transaction=txn.name, message=str(e))
+		return {site: {"site_connection": site, "state": "busy", "message": str(e), "remote_customer": None} for site in sites}
+	return {r["site_connection"]: r for r in rows}
+
+
+def _require_resolved(txn, conn, resolution: dict | None) -> None:
+	if resolution and resolution["state"] in ("linked", "created") and resolution.get("remote_customer"):
+		return
+	message = (resolution or {}).get("message") or _("The customer is not ready on {0}. Retry before checkout.").format(conn.site_name)
+	raise CustomerMappingRequired(message)
 
 
 def _verify_return_discount(conn, summary: dict, expected) -> None:
