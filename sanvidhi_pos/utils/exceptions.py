@@ -26,6 +26,12 @@ class SiteUnavailableError(SanvidhiPOSError):
 class CustomerMappingRequired(SanvidhiPOSError):
 	"""The selected customer has no identity on one of the business sites in the cart."""
 
+	error_type = "Customer"
+
+
+class MappingExistsError(frappe.DuplicateEntryError):
+	"""Another request already holds the customer's mapping for this business."""
+
 
 class InvalidStateError(SanvidhiPOSError):
 	"""A transaction or batch is not in a state that allows the requested operation."""

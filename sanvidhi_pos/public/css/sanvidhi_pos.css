@@ -303,6 +303,24 @@ span.spos-count.is-info { background: var(--bg-blue, var(--blue-100)); color: va
 .spos-cart-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
 .spos-customer { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
 .spos-customer .spos-cust-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Customer: one result per person, with where they are known; the cart's set-up status under the name. */
+.spos-cust-sites:empty { display: none; }
+.spos-cust-sites { margin: -4px 0 8px; font-size: var(--text-sm); }
+.spos-cust-status { padding: 6px 8px; border-radius: var(--border-radius); background: var(--subtle-fg); color: var(--text-muted); overflow-wrap: anywhere; }
+.spos-cust-status.is-ok { background: var(--green-50, #ecfdf3); color: var(--green-700, #15803d); }
+.spos-cust-status.is-warn { background: var(--orange-50, #fff7ed); color: var(--orange-700, #c2410c); }
+.spos-cust-status a, .spos-cust-site a { margin-left: 6px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.spos-cust-site { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 2px 0; min-width: 0; }
+.spos-cust-msg { flex: 1 1 160px; min-width: 0; color: var(--text-muted); overflow-wrap: anywhere; }
+.spos-cust-results { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow-y: auto; }
+.spos-cust-result { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; padding: 8px 10px; border: 1px solid var(--border-color); border-radius: var(--border-radius); min-width: 0; }
+.spos-cust-result.spos-click:hover, .spos-cust-result.spos-click:focus-visible { background: var(--fg-hover-color); }
+.spos-cust-main { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.spos-cust-main b { margin-right: 8px; }
+.spos-cust-addr { white-space: pre-line; }
+.spos-cust-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.spos-cust-chip { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.spos-cust-down { margin-top: 0; }
 .spos-cart-lines { overflow-y: auto; flex: 1; min-height: 120px; }
 .spos-site-group { margin-bottom: 10px; }
 .spos-site-group-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--text-muted); margin: 6px 0; }
