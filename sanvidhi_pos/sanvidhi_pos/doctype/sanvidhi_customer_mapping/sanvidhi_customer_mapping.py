@@ -11,8 +11,9 @@ LINKED = "Linked"
 
 class SanvidhiCustomerMapping(Document):
 	"""One local customer on one business site. Only a Linked mapping with a customer ID is ever used on an
-	invoice. The other states (Creating, Outcome Unknown, Failed, Needs Verification) hold the slot while the
-	POS finds out, so a second request cannot create the customer twice (unique customer + site)."""
+	invoice. The other states (Pending, Creating, Outcome Unknown, Failed, Needs Verification, Unavailable, No Permission,
+	Disabled) hold the slot while the POS finds out, so a second request cannot create the customer twice (unique customer +
+	site), and one business customer is never linked to two POS customers (unique site + remote customer)."""
 
 	def validate(self):
 		from sanvidhi_pos.utils.exceptions import MappingExistsError
@@ -26,6 +27,14 @@ class SanvidhiCustomerMapping(Document):
 		)
 		if duplicate:
 			frappe.throw(_("{0} already has a mapping for {1}: {2}").format(self.customer, self.site_connection, duplicate), MappingExistsError)
+		if self.remote_customer:
+			# One business customer belongs to one POS customer. Empty IDs are stored as NULL (never ""), which the
+			# unique index allows any number of times: mappings still being resolved have no ID yet.
+			owner = frappe.db.get_value(self.doctype, {"site_connection": self.site_connection, "remote_customer": self.remote_customer,
+				"name": ["!=", self.name]}, "customer")
+			if owner:
+				frappe.throw(_("Customer {0} on {1} is already linked to {2}.").format(self.remote_customer, self.site_connection, owner),
+					MappingExistsError)
 		if self.status == LINKED and not self.remote_customer:
 			frappe.throw(_("A Linked mapping needs the customer ID on the business site."))
 
@@ -49,3 +58,4 @@ class SanvidhiCustomerMapping(Document):
 
 def on_doctype_update():
 	frappe.db.add_unique("Sanvidhi Customer Mapping", ["customer", "site_connection"], constraint_name="unique_customer_site")
+	frappe.db.add_unique("Sanvidhi Customer Mapping", ["site_connection", "remote_customer"], constraint_name="unique_site_remote_customer")

@@ -498,3 +498,14 @@ div.spos-count { container-type: inline-size; }
 .spos-disc-btn.spos-disc-locked { opacity: .75; border-style: dashed; }
 .spos-totals > .spos-scheme-row { color: var(--green-700); }
 .spos-r-table td.text-right { white-space: nowrap; padding-left: 8px; }
+
+/* Customer synchronization (POS Customers > Synchronization) */
+.spos-review-list { display: flex; flex-direction: column; }
+.spos-review { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--border-color); min-width: 0; }
+.spos-review:first-child { border-top: 0; }
+.spos-review > div:first-child { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; }
+.spos-review-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; justify-content: flex-end; flex: 0 1 auto; max-width: 100%; }
+.spos-review-actions .btn { white-space: normal; text-align: left; max-width: 100%; }
+.spos-conflict { margin: 6px 0; width: auto; max-width: 100%; }
+.spos-conflict td { padding: 2px 12px 2px 0; overflow-wrap: anywhere; }
+.spos-sync .spos-panel-tools { flex-wrap: wrap; gap: 6px; }

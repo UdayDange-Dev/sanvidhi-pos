@@ -57,6 +57,26 @@ overlap or skip a row.
 | `create_remote_customer(customer, site_connection, pos_profile?)` | POST | **Manager** + site access | Create the customer on the business site (if allowed) and map it, unless it may exist there (then: the candidates). |
 | `ensure_customer(customer, pos_profile?, transaction?)` | POST | SELL + profile | Link or create the customer: with `transaction`, on the businesses in that cart only (the customer must be the cart's); without, on every business of the profile. One result per business (`state`: linked, created, choose, unknown, creating, failed, unavailable, off, not_configured); repeating it does only what is missing. Likely duplicates are offered, never merged. See [customers.md](customers.md). |
 
+## `api.customer_sync`
+
+Unified customer master and synchronisation (see [customer-sync.md](customer-sync.md)). Every endpoint except the webhook is for **managers**, checked on the server; mobile numbers in lists are masked.
+
+| Method | HTTP | Who | What |
+|---|---|---|---|
+| `get_overview()` | GET | Manager | Counts (unified, linked, pending, failed, needs review, conflicts, unavailable), last check, and per business: automatic sync, last checks, last run. |
+| `get_customers(query?, status?, start?, page_length?)` | GET | Manager | Unified customers with masked mobile, status on each business, last synced and overall state. `status`: all, attention, conflict. Paged (at most 100). |
+| `get_reviews(limit?)` | GET | Manager | Unmatched business customers with candidates (masked), failed or dead changes, conflicts with last synchronized / POS / business values, and failed, disabled or unverified links. |
+| `get_history(customer)` | GET | Manager | One customer's links with last synchronized values and conflicts, its sync events and activity log. |
+| `get_runs(site_connection?, limit?)` | GET | Manager | Import and check runs with their counts. |
+| `sync_customers(site_connection?)` | POST | Manager | **Sync Customers**: import every customer of one or all businesses into the POS (read-only on the businesses; nothing is pushed). Background. 10/min. |
+| `bulk_push(site_connection, confirm)` | POST | Manager | Historical sync: queue every POS customer with a mobile number not yet on this business. `confirm` must be the business's site code; the business must allow creating customers. 5/min. |
+| `sync_selected(customers)` | POST | Manager | Queue the chosen customers (at most 100) for every business with automatic sync. Customers without a mobile number are skipped. 20/min. |
+| `retry_failed(site_connection?)` | POST | Manager | Exhausted pushes and dead events start again. 10/min. |
+| `verify_mapping(customer, site_connection)` | POST | Manager | Read the customer's link on one business now; never creates anything. |
+| `resolve_review(event, choice)` | POST | Manager | `choice`: one of the listed candidate POS customers, `__new__` (import as a new POS customer) or `__ignore__` (leave unlinked). Logged with the user. |
+| `resolve_conflict(mapping, field, choice)` | POST | Manager | `customer_name`: `pos` (sent to the business) or `business` (taken into the POS and sent on). `mobile`, `email`: `acknowledge` (Contacts are never changed). Logged with the user. |
+| `customer_webhook()` | POST | Business site (no login) | A customer was created or changed on a business. Accepted only with a valid HMAC-SHA256 signature from that business's secret, a `sent_at` within 5 minutes, and a signature never seen before; any refusal is HTTP 403 `{"ok": false}`. Queues the customer to be read from that business. 300/min. |
+
 ## `api.checkout`
 
 | Endpoint | Method | Roles | Purpose |

@@ -5,3 +5,4 @@
 [post_model_sync]
 # Patches added in this section will be executed after doctypes are migrated
 sanvidhi_pos.patches.rename_wire_transfer
+sanvidhi_pos.patches.backfill_customer_mobile

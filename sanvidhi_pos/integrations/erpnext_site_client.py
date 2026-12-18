@@ -248,6 +248,10 @@ class SiteClient:
 	def insert(self, doc: dict, operation: str | None = None) -> dict:
 		return self.call("frappe.client.insert", operation=operation, log_success=True, doc=doc)
 
+	def set_value(self, doctype: str, name: str, values: dict, operation: str | None = None) -> dict:
+		"""Change named fields of one document. Callers pass only fields they are allowed to change there."""
+		return self.call("frappe.client.set_value", operation=operation, log_success=True, doctype=doctype, name=name, fieldname=values)
+
 	def submit(self, doc: dict, operation: str | None = None) -> dict:
 		return self.call("frappe.client.submit", operation=operation, log_success=True, doc=doc)
 

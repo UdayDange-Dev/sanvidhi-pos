@@ -19,6 +19,7 @@ import copy
 import json
 import re
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from urllib.parse import unquote, urlsplit
 
 import requests
@@ -128,6 +129,10 @@ class FakeSite:
 		self.payment_seq = 0
 		self.today = "2026-12-15"  # posting date of the next invoice
 		self.customer_seq = 0
+		# Customers carry ERPNext's `modified` from this clock (one second per change), so incremental reads can be tested.
+		self.clock = datetime(2026, 12, 18, 10, 0, 0)
+		self.has_gstin = True  # India Compliance's Customer.gstin; False: the field does not exist and asking for it fails
+		self.customer_writes: list[dict] = []  # every set_value on a Customer, to check only allowed fields are sent
 		self.tables: dict[str, list[dict]] = {
 			"Company": [{"name": company, "default_currency": currency}],
 			"Warehouse": [{"name": self.warehouse, "company": company, "is_group": 0, "disabled": 0}],
@@ -224,9 +229,29 @@ class FakeSite:
 	def add_group(self, name: str, parent: str = "All Item Groups"):
 		self.tables["Item Group"].append({"name": name, "parent_item_group": parent})
 
+	def tick(self) -> str:
+		self.clock += timedelta(seconds=1)
+		return self.clock.strftime("%Y-%m-%d %H:%M:%S.%f")
+
 	def add_customer(self, name: str, customer_name: str | None = None, **extra):
-		self.tables["Customer"].append({"name": name, "customer_name": customer_name or name, "disabled": extra.get("disabled", 0),
-			"mobile_no": extra.get("mobile_no"), "email_id": extra.get("email_id")})
+		row = {"name": name, "customer_name": customer_name or name, "disabled": extra.get("disabled", 0),
+			"mobile_no": extra.get("mobile_no"), "email_id": extra.get("email_id"), "customer_type": extra.get("customer_type", "Individual"),
+			"customer_group": extra.get("customer_group", "Commercial"), "territory": extra.get("territory", "Maharashtra"),
+			"gstin": extra.get("gstin"), "tax_id": extra.get("tax_id"), "tax_category": extra.get("tax_category"),
+			"credit_limit": extra.get("credit_limit", 0), "default_price_list": extra.get("default_price_list"),
+			"customer_pos_id": extra.get("customer_pos_id"), "modified": extra.get("modified") or self.tick()}
+		self.tables["Customer"].append(row)
+		return row
+
+	def customer(self, name: str) -> dict:
+		return next(c for c in self.tables["Customer"] if c["name"] == name)
+
+	def change_customer(self, name: str, **changes) -> dict:
+		"""A person edits the customer in this ERPNext: its modified time moves on."""
+		row = self.customer(name)
+		row.update(changes)
+		row["modified"] = self.tick()
+		return row
 
 	def created_customers(self) -> list[dict]:
 		"""Customers the POS created on this site (seeded ones are not counted)."""
@@ -501,6 +526,8 @@ class FakeSite:
 	def _get_list(self, body: dict) -> list[dict]:
 		doctype = body["doctype"]
 		self._check_read(doctype)
+		if doctype == "Customer" and not self.has_gstin and "gstin" in json.dumps(body.get("fields") or []):
+			raise RemoteError(417, "Field not permitted in query: gstin", "frappe.exceptions.DataError")
 		rows = self.tables[doctype]
 		if doctype == "Payment Entry" and "Reference" in json.dumps([body.get("fields"), body.get("filters")]):
 			# as the join of ERPNext: one row per reference, a child field is returned under its own name
@@ -538,7 +565,9 @@ class FakeSite:
 			row = {"name": f"CUST-{self.customer_seq:04d}", "customer_name": doc["customer_name"], "disabled": 0,
 				"mobile_no": doc.get("mobile_no"), "email_id": doc.get("email_id"), "customer_type": doc.get("customer_type"),
 				"customer_group": doc.get("customer_group"), "territory": doc.get("territory"),
-				"address": doc.get("address") or doc.get("customer_primary_address")}
+				"address": doc.get("address") or doc.get("customer_primary_address"), "customer_pos_id": doc.get("customer_pos_id"),
+				"gstin": doc.get("gstin"), "tax_id": doc.get("tax_id"), "tax_category": doc.get("tax_category"), "credit_limit": doc.get("credit_limit", 0),
+				"customer_details": doc.get("customer_details"), "modified": self.tick(), "inserted": copy.deepcopy(doc)}
 			self.tables["Customer"].append(row)
 			return copy.deepcopy(row)
 		if doctype == "Sales Invoice":
@@ -686,6 +715,20 @@ class FakeSite:
 			"rounded_total": round(grand), "outstanding_amount": round(grand), "taxes": taxes})
 
 	def _set_value(self, body: dict) -> dict:
+		if body.get("doctype") == "Customer":
+			if "Customer" in self.denied_doctypes:
+				raise RemoteError(403, "No permission to write Customer", "frappe.exceptions.PermissionError")
+			values = body["fieldname"]
+			if isinstance(values, str):
+				values = json.loads(values)
+			self.customer_writes.append({"name": body["name"], "values": copy.deepcopy(values)})
+			try:
+				row = self.customer(body["name"])
+			except StopIteration:
+				raise RemoteError(404, f"Customer {body['name']} not found", "frappe.exceptions.DoesNotExistError") from None
+			row.update(values)
+			row["modified"] = self.tick()
+			return copy.deepcopy(row)
 		if body.get("doctype") != "Sales Invoice":
 			raise RemoteError(417, "Only Sales Invoice is supported by the fake site")
 		if not self.invoice_permissions.get("write"):

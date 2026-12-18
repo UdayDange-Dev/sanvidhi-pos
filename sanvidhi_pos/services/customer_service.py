@@ -17,13 +17,17 @@ Matching, per business, before anything is created:
 4. otherwise the customer is created there, with that business's configured customer group and territory.
 
 Creating claims the mapping first (status Creating, committed; the unique index refuses a second claim), under
-a Redis lock per customer. A create whose answer was lost (timeout, 5xx) becomes Outcome Unknown: the next attempt
-searches the business before it creates anything. Nothing is ever merged, overwritten or deleted on a business
+a Redis lock per customer. Each customer the POS creates carries a marker in ERPNext's own `customer_pos_id` field
+(a dedicated field ERPNext does not use; nothing else on the customer is touched). A create whose answer was lost
+(timeout, 5xx) becomes Outcome Unknown: the next attempt looks for that marker, then searches the business, before
+it creates anything. Nothing is ever merged, overwritten or deleted on a business
 site. Only a Linked mapping with a customer ID is used on an invoice (`resolve_remote_customer`). A sale without
 a customer uses each business's configured walk-in customer.
 """
 
+import hashlib
 import json
+import re
 from contextlib import contextmanager
 
 import frappe
@@ -40,9 +44,12 @@ from sanvidhi_pos.utils.validators import clean_text
 
 MAPPING = "Sanvidhi Customer Mapping"
 LINKED, CREATING, UNKNOWN, FAILED, VERIFY = "Linked", "Creating", "Outcome Unknown", "Failed", "Needs Verification"
+PENDING, UNAVAILABLE, NO_PERMISSION, DISABLED = "Pending", "Unavailable", "No Permission", "Disabled"
 REMOTE_FIELDS = ["name", "customer_name", "mobile_no", "email_id", "disabled"]
+MARKER_PREFIX = "SPOS-"
 MAPPING_FIELDS = ["name", "site_connection", "enabled", "status", "remote_customer", "remote_customer_name", "mapping_source",
-	"verified_on", "attempts", "last_error", "mobile_normalized"]
+	"verified_on", "attempts", "last_error", "mobile_normalized", "synced_values", "conflict", "sync_version", "next_retry_on",
+	"remote_modified", "source_business", "last_synced_on"]
 SEARCH_TIMEOUT = 6  # seconds per business while the cashier types; a slow business is shown as unavailable
 SEARCH_LIMIT = 10
 FRESH_SECONDS = 120  # the counter's retry does not read again a customer the business confirmed this recently
@@ -70,6 +77,30 @@ def _customer_lock(customer: str, customer_name: str):
 		raise CustomerBusyError(_("{0} is being set up by another counter. Wait a moment and retry.").format(customer_name)) from None
 
 
+# ------------------------------------------------------------------------------------------------ shared values
+
+
+def shared_values(customer_name, mobile_no, email_id) -> dict:
+	"""What one customer has in common across businesses: name, normalised mobile and email. Nothing else."""
+	return {
+		"customer_name": re.sub(r"\s+", " ", str(customer_name or "")).strip() or None,
+		"mobile": normalize_mobile(mobile_no),
+		"email": str(email_id or "").strip().lower() or None,
+	}
+
+
+def marker(customer: str, site: str) -> str:
+	"""The idempotency marker of one POS customer on one business: the same on every retry, unique per POS site,
+	customer and business. Written once, into `customer_pos_id`, when the POS creates the customer there."""
+	digest = hashlib.sha256(f"{frappe.local.site}|{customer}|{site}".encode()).hexdigest()[:20].upper()
+	return MARKER_PREFIX + digest
+
+
+def _synced(values: dict) -> dict:
+	"""Mapping fields recording what both sides agreed on just now."""
+	return {"synced_values": json.dumps(values, sort_keys=True), "last_synced_on": now_datetime()}
+
+
 # ------------------------------------------------------------------------------------------------ local customers
 
 
@@ -82,7 +113,8 @@ def _local(customer: str) -> dict:
 
 
 def _local_by_mobile(normalized: str, limit: int = 20) -> list[dict]:
-	rows = frappe.get_all("Customer", filters={"disabled": 0, "mobile_no": ["like", search_pattern(normalized)]},
+	"""This site's customers with this normalised mobile (indexed field, kept up to date on every save)."""
+	rows = frappe.get_all("Customer", filters={"disabled": 0, "spos_mobile_normalized": normalized},
 		fields=["name", "customer_name", "mobile_no", "email_id", "spos_address"], limit=limit)
 	return [r for r in rows if normalize_mobile(r.mobile_no) == normalized]
 
@@ -97,6 +129,7 @@ def search_local_customers(query: str | None, limit: int = 20) -> list[dict]:
 		normalized = normalize_mobile(q)
 		if normalized:
 			or_filters.append(["mobile_no", "like", search_pattern(normalized)])
+			or_filters.append(["spos_mobile_normalized", "=", normalized])
 	rows = frappe.get_all("Customer", filters={"disabled": 0}, or_filters=or_filters,
 		fields=["name", "customer_name", "mobile_no", "email_id", "spos_address"], order_by="customer_name asc", limit=min(int(limit or 20), 50))
 	normalized = normalize_mobile(q) if q else None
@@ -199,7 +232,7 @@ def map_customer(customer: str, site: str, remote_customer: str, *, allow_replac
 	local = _local(customer)
 	conn = get_connection(site, purpose="customers")
 	remote_customer = clean_text(remote_customer, 140)
-	found = SiteClient(conn).get_list("Customer", fields=["name", "customer_name", "disabled"],
+	found = SiteClient(conn).get_list("Customer", fields=REMOTE_FIELDS,
 		filters={"name": remote_customer}, limit=1, operation="Customer Lookup")
 	if not found or found[0].get("disabled"):
 		raise SanvidhiPOSError(_("The chosen customer no longer exists on {0} or is disabled. Search again.").format(conn.site_name))
@@ -208,7 +241,8 @@ def map_customer(customer: str, site: str, remote_customer: str, *, allow_replac
 	if existing and existing.status == LINKED and existing.remote_customer and existing.remote_customer != remote_customer and not allow_replace:
 		raise SanvidhiPOSError(_("{0} is already linked to another customer on {1}. A manager can change it.").format(local.customer_name, conn.site_name))
 	name = _save_mapping(customer, conn.name, status=LINKED, remote_customer=remote_customer, remote_customer_name=found[0].get("customer_name"),
-		mapping_source=source, verified_on=now_datetime(), enabled=1, last_error=None, mobile_normalized=local.normalized)
+		mapping_source=source, verified_on=now_datetime(), enabled=1, last_error=None, mobile_normalized=local.normalized, next_retry_on=None,
+		conflict=None, **_synced(shared_values(found[0].get("customer_name"), found[0].get("mobile_no"), found[0].get("email_id"))))
 	log_operation("Customer Mapping", "Success", site=conn.name, message=f"{customer} -> {remote_customer}")
 	commit()
 	return {"name": name, "remote_customer": remote_customer, "remote_customer_name": found[0].get("customer_name")}
@@ -305,6 +339,8 @@ def _message(state: str, site_name: str) -> str | None:
 		"off": _("{0} does not allow the POS to look up or create customers. Ask a manager.").format(site_name),
 		"not_configured": _("{0} is not set up for new customers (customer group and territory are missing). Ask a manager.").format(site_name),
 		"missing": _("The customer is not set up on {0} yet.").format(site_name),
+		"pending": _("The customer is being set up on {0}. Please retry before checkout.").format(site_name),
+		"disabled": _("This customer is disabled on {0}. Ask a manager.").format(site_name),
 	}.get(state)
 
 
@@ -352,6 +388,9 @@ def _resolve_site(local, site: str, site_name: str, *, create: bool, fresh_secon
 	mapping = _mapping(customer, site)
 	if mapping and not mapping.enabled:
 		return _row(site, site_name, "off", detail=_("The link for this business is switched off."))
+	if mapping and mapping.status == DISABLED:
+		# The business disabled this customer: never replaced by a new one. A manager decides.
+		return _row(site, site_name, "disabled", detail=mapping.last_error)
 	linked = bool(mapping and mapping.status == LINKED and mapping.remote_customer)
 	try:
 		conn = get_connection(site, purpose="customers")
@@ -374,7 +413,25 @@ def _resolve_site(local, site: str, site_name: str, *, create: bool, fresh_secon
 			return row
 		mapping = _mapping(customer, site)
 
-	# 2. Search: the same answer decides for a new customer, a retry and an earlier answer that was lost.
+	# 2. A create without an answer: the customer carrying this customer's marker is the one created then.
+	if mapping and mapping.status in (CREATING, UNKNOWN):
+		try:
+			marked = client.get_list("Customer", fields=REMOTE_FIELDS, filters={"customer_pos_id": marker(customer, site)}, limit=2,
+				operation="Customer Lookup")
+		except RemoteSiteError as e:
+			frappe.db.set_value(MAPPING, mapping.name, {"last_error": _safe(e), "last_attempt_on": now_datetime()}, update_modified=False)
+			commit()
+			return _row(site, site_name, "unknown", detail=_safe(e))
+		if len(marked) == 1 and not marked[0].get("disabled"):
+			_save_mapping(customer, site, status=LINKED, remote_customer=marked[0]["name"], remote_customer_name=marked[0].get("customer_name"),
+				mapping_source="Created by POS", verified_on=now_datetime(), last_error=None, mobile_normalized=local.normalized,
+				last_attempt_on=now_datetime(), next_retry_on=None, **_synced(shared_values(marked[0].get("customer_name"),
+					marked[0].get("mobile_no"), marked[0].get("email_id"))))
+			log_operation("Customer Create", "Success", site=site, message=f"{customer} -> {marked[0]['name']} (found by its marker after a lost answer)")
+			commit()
+			return _row(site, site_name, "created", remote_customer=marked[0]["name"])
+
+	# 3. Search: the same answer decides for a new customer, a retry and an earlier answer that was lost.
 	try:
 		decision, rows, reason, every = _find(client, local)
 	except RemoteSiteError as e:
@@ -396,7 +453,8 @@ def _resolve_site(local, site: str, site_name: str, *, create: bool, fresh_secon
 	if decision == "link":
 		source = "Created by POS" if mapping and mapping.status in (CREATING, UNKNOWN) else "Linked Existing"
 		_save_mapping(customer, site, status=LINKED, remote_customer=rows[0]["name"], remote_customer_name=rows[0].get("customer_name"),
-			mapping_source=source, verified_on=now_datetime(), last_error=None, mobile_normalized=local.normalized, last_attempt_on=now_datetime())
+			mapping_source=source, verified_on=now_datetime(), last_error=None, mobile_normalized=local.normalized, last_attempt_on=now_datetime(),
+			next_retry_on=None, **_synced(shared_values(rows[0].get("customer_name"), rows[0].get("mobile_no"), rows[0].get("email_id"))))
 		log_operation("Customer Mapping", "Success", site=site, message=f"{customer} -> {rows[0]['name']} ({source}, mobile {mask(local.normalized)})")
 		commit()
 		return _row(site, site_name, "linked", remote_customer=rows[0]["name"])
@@ -407,7 +465,7 @@ def _resolve_site(local, site: str, site_name: str, *, create: bool, fresh_secon
 		commit()
 		return _row(site, site_name, "choose", candidates=_candidates(rows), detail=reason)
 
-	# 3. Nobody there: create, if this business allows it and is configured for it.
+	# 4. Nobody there: create, if this business allows it and is configured for it.
 	if not create:
 		return _row(site, site_name, "missing")
 	return _create(local, conn, client, site_name, mapping)
@@ -436,8 +494,10 @@ def _create(local, conn, client, site_name: str, mapping) -> dict:
 	elif not _claim(customer, site, local.normalized):
 		return _row(site, site_name, "creating")
 
+	# Only the shared values, that business's own configured group and territory, and the POS marker in ERPNext's
+	# dedicated customer_pos_id field. Nothing business-specific of another business is ever sent.
 	payload = {"doctype": "Customer", "customer_name": local.customer_name, "customer_type": "Individual",
-		"customer_group": conn.customer_group, "territory": conn.territory}
+		"customer_group": conn.customer_group, "territory": conn.territory, "customer_pos_id": marker(customer, site)}
 	if local.mobile_no:
 		payload["mobile_no"] = local.mobile_no
 	if local.email_id:
@@ -466,7 +526,8 @@ def _create(local, conn, client, site_name: str, mapping) -> dict:
 		commit()
 		return _row(site, site_name, "unknown")
 	_save_mapping(customer, site, status=LINKED, remote_customer=created, remote_customer_name=found[0].get("customer_name"),
-		mapping_source="Created by POS", verified_on=now_datetime(), last_error=None)
+		mapping_source="Created by POS", verified_on=now_datetime(), last_error=None, next_retry_on=None, source_business="POS",
+		**_synced(shared_values(local.customer_name, local.mobile_no, local.email_id)))
 	log_operation("Customer Create", "Success", site=site, message=f"{customer} -> {created} (mobile {mask(local.normalized)})")
 	commit()
 	return _row(site, site_name, "created", remote_customer=created)
@@ -690,7 +751,8 @@ def resolve_remote_customer(customer: str | None, conn) -> str:
 	row = frappe.db.get_value(MAPPING, {"customer": customer, "site_connection": conn.name}, ["status", "remote_customer", "enabled"], as_dict=True)
 	if row and row.enabled and row.status == LINKED and row.remote_customer:
 		return row.remote_customer
-	state = {CREATING: "unknown", UNKNOWN: "unknown", FAILED: "failed", VERIFY: "choose"}.get(row.status if row and row.enabled else None)
+	state = {CREATING: "unknown", UNKNOWN: "unknown", FAILED: "failed", VERIFY: "choose", PENDING: "pending", UNAVAILABLE: "unavailable",
+		NO_PERMISSION: "denied", DISABLED: "disabled"}.get(row.status if row and row.enabled else None)
 	if state:
 		raise CustomerMappingRequired(_message(state, conn.site_name))
 	raise CustomerMappingRequired(_("Customer {0} is not linked to a customer on {1}. Link or create it first.").format(customer, conn.site_name))
