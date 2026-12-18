@@ -422,6 +422,8 @@
 		off: [__("Not allowed"), "gray"],
 		not_configured: [__("Not configured"), "gray"],
 		missing: [__("Not set up"), "gray"],
+		pending: [__("Pending"), "orange"],
+		disabled: [__("Disabled there"), "red"],
 	};
 	const customer_state = (state) => CUSTOMER_STATE[state] || [state, "gray"];
 

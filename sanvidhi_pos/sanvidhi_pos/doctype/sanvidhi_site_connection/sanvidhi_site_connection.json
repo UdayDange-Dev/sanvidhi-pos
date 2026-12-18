@@ -43,6 +43,14 @@
   "cb_features",
   "invoice_creation_enabled",
   "allow_customer_creation",
+  "sb_customer_sync",
+  "auto_customer_sync",
+  "auto_customer_sync_since",
+  "webhook_secret",
+  "cb_customer_sync",
+  "customer_sync_watermark",
+  "last_customer_reconcile",
+  "last_full_customer_reconcile",
   "sb_reliability",
   "request_timeout",
   "max_retry_attempts",
@@ -272,6 +280,54 @@
    "label": "Allow Creating Customers on This Site"
   },
   {
+   "fieldname": "sb_customer_sync",
+   "fieldtype": "Section Break",
+   "label": "Automatic Customer Sync",
+   "collapsible": 1,
+   "description": "New and changed customers are exchanged with every other business that also has this switched on. Customers from before it was switched on are only moved by a manager's bulk sync."
+  },
+  {
+   "default": "0",
+   "fieldname": "auto_customer_sync",
+   "fieldtype": "Check",
+   "label": "Automatic Customer Sync"
+  },
+  {
+   "fieldname": "auto_customer_sync_since",
+   "fieldtype": "Datetime",
+   "label": "Automatic Sync Since",
+   "read_only": 1
+  },
+  {
+   "fieldname": "webhook_secret",
+   "fieldtype": "Password",
+   "label": "Webhook Secret",
+   "length": 140,
+   "description": "The secret of the ERPNext Webhook on this business that tells the POS about customer changes. Optional: changes are also found every 15 minutes."
+  },
+  {
+   "fieldname": "cb_customer_sync",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "customer_sync_watermark",
+   "fieldtype": "Datetime",
+   "label": "Customer Changes Read Up To",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_customer_reconcile",
+   "fieldtype": "Datetime",
+   "label": "Last Customer Check",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_full_customer_reconcile",
+   "fieldtype": "Datetime",
+   "label": "Last Full Customer Check",
+   "read_only": 1
+  },
+  {
    "fieldname": "sb_reliability",
    "fieldtype": "Section Break",
    "label": "Reliability"
@@ -321,7 +377,7 @@
  "index_web_pages_for_search": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-16 00:00:00.000000",
+ "modified": "2026-12-18 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi Site Connection",

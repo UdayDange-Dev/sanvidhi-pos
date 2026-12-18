@@ -1,0 +1,208 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-18 12:00:00.000000",
+ "description": "One customer synchronisation run against one business site, with what it did.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "run_type",
+  "site_connection",
+  "status",
+  "started_by",
+  "cb_1",
+  "started_on",
+  "finished_on",
+  "sb_counts",
+  "scanned",
+  "imported",
+  "mapped",
+  "updated",
+  "cb_2",
+  "skipped",
+  "duplicate",
+  "conflicts",
+  "failed",
+  "sb_msg",
+  "message"
+ ],
+ "fields": [
+  {
+   "fieldname": "run_type",
+   "fieldtype": "Select",
+   "label": "Run Type",
+   "options": "Import\nIncremental\nFull\nBulk Push",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "site_connection",
+   "fieldtype": "Link",
+   "label": "Site Connection",
+   "options": "Sanvidhi Site Connection",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Running\nCompleted\nPartial\nFailed",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "started_by",
+   "fieldtype": "Link",
+   "label": "Started By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "started_on",
+   "fieldtype": "Datetime",
+   "label": "Started On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "finished_on",
+   "fieldtype": "Datetime",
+   "label": "Finished On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_counts",
+   "fieldtype": "Section Break",
+   "label": "Counts"
+  },
+  {
+   "default": "0",
+   "fieldname": "scanned",
+   "fieldtype": "Int",
+   "label": "Scanned",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "imported",
+   "fieldtype": "Int",
+   "label": "Imported",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "mapped",
+   "fieldtype": "Int",
+   "label": "Mapped",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "updated",
+   "fieldtype": "Int",
+   "label": "Updated",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "skipped",
+   "fieldtype": "Int",
+   "label": "Skipped",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "duplicate",
+   "fieldtype": "Int",
+   "label": "Duplicate",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "conflicts",
+   "fieldtype": "Int",
+   "label": "Conflicts",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "failed",
+   "fieldtype": "Int",
+   "label": "Failed",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "sb_msg",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "message",
+   "fieldtype": "Small Text",
+   "label": "Message",
+   "read_only": 1
+  }
+ ],
+ "in_create": 1,
+ "links": [],
+ "modified": "2026-12-18 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Sanvidhi POS",
+ "name": "Sanvidhi Customer Sync Run",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sanvidhi POS Administrator",
+   "write": 1
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sanvidhi POS Manager"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sanvidhi POS Auditor"
+  }
+ ],
+ "row_format": "Dynamic",
+ "search_fields": "",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "",
+ "track_changes": 0
+}

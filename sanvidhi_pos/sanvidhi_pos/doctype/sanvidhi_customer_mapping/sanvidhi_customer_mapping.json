@@ -22,7 +22,17 @@
   "last_attempt_on",
   "attempts",
   "cb_r",
-  "last_error"
+  "last_error",
+  "sb_sync",
+  "source_business",
+  "last_synced_on",
+  "remote_modified",
+  "sync_version",
+  "next_retry_on",
+  "cb_sync",
+  "synced_values",
+  "conflict",
+  "remote_gstin"
  ],
  "fields": [
   {
@@ -51,13 +61,13 @@
   },
   {
    "default": "Linked",
-   "description": "Only a Linked mapping with a customer ID is used on an invoice.",
+   "description": "Only a Linked mapping with a customer ID is used on an invoice, after the business confirms it at checkout.",
    "fieldname": "status",
    "fieldtype": "Select",
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Status",
-   "options": "Linked\nCreating\nOutcome Unknown\nFailed\nNeeds Verification",
+   "options": "Linked\nPending\nCreating\nOutcome Unknown\nFailed\nNeeds Verification\nUnavailable\nNo Permission\nDisabled",
    "read_only": 1
   },
   {
@@ -89,7 +99,7 @@
    "fieldname": "mapping_source",
    "fieldtype": "Select",
    "label": "Mapping Source",
-   "options": "Linked Existing\nCreated by POS",
+   "options": "Linked Existing\nCreated by POS\nImported from Business",
    "read_only": 1
   },
   {
@@ -126,13 +136,77 @@
    "fieldtype": "Small Text",
    "label": "Last Error",
    "read_only": 1
+  },
+  {
+   "fieldname": "sb_sync",
+   "fieldtype": "Section Break",
+   "label": "Synchronization",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "source_business",
+   "fieldtype": "Data",
+   "label": "Source Business",
+   "read_only": 1,
+   "description": "Where this customer was first seen: POS or the business site's code."
+  },
+  {
+   "fieldname": "last_synced_on",
+   "fieldtype": "Datetime",
+   "label": "Last Synced On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "remote_modified",
+   "fieldtype": "Datetime",
+   "label": "Remote Modified",
+   "read_only": 1,
+   "description": "The business's own last-modified time of this customer when it was last read."
+  },
+  {
+   "default": "0",
+   "fieldname": "sync_version",
+   "fieldtype": "Int",
+   "label": "Sync Version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "next_retry_on",
+   "fieldtype": "Datetime",
+   "label": "Next Retry On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_sync",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "synced_values",
+   "fieldtype": "JSON",
+   "label": "Last Synchronized Values",
+   "read_only": 1,
+   "description": "Name, mobile and email both sides last agreed on. Changes are detected against these."
+  },
+  {
+   "fieldname": "conflict",
+   "fieldtype": "JSON",
+   "label": "Conflict",
+   "read_only": 1,
+   "description": "Changes a manager has to review: last synchronized, POS and business values."
+  },
+  {
+   "fieldname": "remote_gstin",
+   "fieldtype": "Data",
+   "label": "GSTIN on Business",
+   "read_only": 1,
+   "description": "Read for duplicate checks only. Never copied to another business."
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-17 23:10:00.000000",
+ "modified": "2026-12-18 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Sanvidhi POS",
  "name": "Sanvidhi Customer Mapping",
@@ -173,13 +247,6 @@
    "role": "Sanvidhi POS Manager",
    "share": 1,
    "write": 1
-  },
-  {
-   "export": 1,
-   "print": 1,
-   "read": 1,
-   "report": 1,
-   "role": "Sanvidhi POS Cashier"
   },
   {
    "export": 1,

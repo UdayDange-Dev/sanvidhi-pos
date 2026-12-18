@@ -30,6 +30,14 @@ CUSTOM_FIELDS = {
 	"Customer": [{
 		"fieldname": "spos_address", "label": "Sanvidhi POS Address", "fieldtype": "Small Text", "insert_after": "customer_details",
 		"description": "Free-text address entered at the POS counter. Kept on this site only.", "translatable": 0,
+	}, {
+		"fieldname": "spos_mobile_normalized", "label": "Sanvidhi POS Mobile (normalised)", "fieldtype": "Data", "insert_after": "spos_address",
+		"read_only": 1, "search_index": 1, "no_copy": 1, "translatable": 0,
+		"description": "Mobile number used to match this customer across businesses, e.g. 919876543210. Set on every save.",
+	}, {
+		"fieldname": "spos_source", "label": "Sanvidhi POS Source", "fieldtype": "Data", "insert_after": "spos_mobile_normalized",
+		"read_only": 1, "no_copy": 1, "translatable": 0,
+		"description": "The business this customer was imported from, if it came from one.",
 	}],
 }
 

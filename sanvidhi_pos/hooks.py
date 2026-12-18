@@ -160,13 +160,18 @@ after_migrate = "sanvidhi_pos.setup.install.after_migrate"
 # ---------------
 # Hook on document methods and events
 
-# doc_events = {
-# 	"*": {
-# 		"on_update": "method",
-# 		"on_cancel": "method",
-# 		"on_trash": "method"
-# 	}
-# }
+# This site's Customer is the unified customer: its normalised mobile is kept for matching, and new or changed customers
+# are queued for the businesses that exchange customers automatically (services/customer_sync_service.py).
+doc_events = {
+	"Customer": {
+		"validate": "sanvidhi_pos.services.customer_sync_service.customer_validate",
+		"after_insert": "sanvidhi_pos.services.customer_sync_service.customer_after_insert",
+		"on_update": "sanvidhi_pos.services.customer_sync_service.customer_on_update",
+	},
+	"Sanvidhi Site Connection": {
+		"validate": "sanvidhi_pos.services.customer_sync_service.connection_validate",
+	},
+}
 
 # Scheduled Tasks
 # ---------------
@@ -178,6 +183,13 @@ scheduler_events = {
 			"sanvidhi_pos.services.retry_service.recover_stuck",
 			"sanvidhi_pos.services.retry_service.expire_stale_previews",
 			"sanvidhi_pos.services.posting_service.auto_post",
+			"sanvidhi_pos.services.customer_sync_service.process_due",
+		],
+		"*/15 * * * *": [
+			"sanvidhi_pos.services.customer_sync_service.scheduled_incremental",
+		],
+		"30 2 * * *": [
+			"sanvidhi_pos.services.customer_sync_service.scheduled_full",
 		],
 	},
 	"hourly_long": [
