@@ -133,6 +133,35 @@ def confirm(name: str, preview_hash: str, request_id: str | None = None, payment
 	return checkout_service.confirm(name, preview_hash, request_id, payments, due_amount)
 
 
+def unused_name_word() -> str:
+	"""A capitalised word that no customer on this site matches in a search.
+
+	The development site holds real customers (imported from the businesses), so a search test that types a
+	common name such as "Ravi" also finds them. A test that searches by name uses this word in its own records."""
+	import random
+	import string
+
+	from sanvidhi_pos.services.customer_service import search_local_customers
+
+	while True:
+		word = "Zz" + "".join(random.choices(string.ascii_lowercase, k=8))
+		if not search_local_customers(word, 1):
+			return word.capitalize()
+
+
+def unused_mobile() -> str:
+	"""A valid Indian mobile number that no customer on this site has, whose first five digits no customer's
+	number, name or e-mail contains either (so a partial-number search finds only the test's records)."""
+	import random
+
+	from sanvidhi_pos.services.customer_service import search_local_customers
+
+	while True:
+		mobile = random.choice("6789") + "".join(random.choices("0123456789", k=9))
+		if not search_local_customers(mobile, 1) and not search_local_customers(mobile[:5], 1):
+			return mobile
+
+
 def make_customer(customer_name: str) -> str:
 	existing = frappe.db.get_value("Customer", {"customer_name": customer_name})
 	if existing:

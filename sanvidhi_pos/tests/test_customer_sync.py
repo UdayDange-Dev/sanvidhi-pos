@@ -18,7 +18,7 @@ from sanvidhi_pos.api import customer_sync as sync_api
 from sanvidhi_pos.api import customers as customers_api
 from sanvidhi_pos.services import customer_service as cs
 from sanvidhi_pos.services import customer_sync_service as sync
-from sanvidhi_pos.tests.utils import ASFSL, CASHIER, MANAGER, SAI, SanvidhiTestCase
+from sanvidhi_pos.tests.utils import ASFSL, CASHIER, MANAGER, SAI, SanvidhiTestCase, unused_name_word
 from sanvidhi_pos.utils import webhook
 from sanvidhi_pos.utils.exceptions import MappingExistsError
 
@@ -606,11 +606,13 @@ class TestWebhook(SyncTestCase):
 			"not json": (b"{oops", {}),
 			"too large": (self.body(pad="x" * 5000), {}),
 		}
+		before = set(frappe.get_all(EVENT, pluck="name"))  # the site may already hold events from real imports
 		for label, (body, kw) in cases.items():
 			with self.subTest(label):
 				result, status = self.call(body, **kw)
 				self.assertEqual((status, result), (403, {"ok": False}))
-		self.assertEqual(frappe.db.count(EVENT), 0)
+		self.assertEqual(set(frappe.get_all(EVENT, pluck="name")) - before, set())  # no refused call recorded an event
+		self.assertEqual(self.jobs, [])  # nor queued anything
 
 	def test_a_replayed_call_is_refused(self):
 		body = self.body()
@@ -653,20 +655,38 @@ class TestPermissions(SyncTestCase):
 		self.assertNotIn("CUST-A1", json.dumps(customers_api.get_customer_sites(local, pos_profile=self.profile.name), default=str))
 
 	def test_dashboard_lists_masked_mobiles(self):
-		cs.create_local_customer("Ravi Kumar", MOBILE)
+		surname = unused_name_word()  # "Ravi" alone would also list the site's real customers
+		cs.create_local_customer(f"Ravi {surname}", MOBILE)
 		frappe.set_user(MANAGER)
-		rows = sync_api.get_customers(query="Ravi")["rows"]
+		rows = sync_api.get_customers(query=surname)["rows"]
+		self.assertEqual(len(rows), 1)
 		self.assertEqual(rows[0]["mobile"], "…3210")
-		self.assertNotIn("98765", json.dumps(rows))
+		self.assertNotIn("98765", frappe.as_json(rows))  # serialised as the API response is, dates included
+
+	def only_customers(self, *names):
+		"""Bulk sync reads every customer of the site; the development site holds thousands of real ones. Let it see
+		only this test's customers, so nothing real is queued. Everything else bulk sync does still runs."""
+		real = frappe.get_all
+
+		def scoped(doctype, *args, **kwargs):
+			if doctype == "Customer":
+				kwargs["filters"] = {**(kwargs.get("filters") or {}), "name": ["in", list(names)]}
+			return real(doctype, *args, **kwargs)
+
+		return patch.object(sync.frappe, "get_all", side_effect=scoped)
 
 	def test_bulk_push_needs_the_typed_code_and_is_separate(self):
-		cs.create_local_customer("Ravi Kumar", MOBILE)
+		ravi = cs.create_local_customer("Ravi Kumar", MOBILE)["name"]
 		frappe.set_user(MANAGER)
 		with self.assertRaises(frappe.ValidationError):
 			sync_api.bulk_push(SAI, confirm="yes")
+		self.assertEqual(self.jobs, [])  # refused: nothing queued
 		code = frappe.db.get_value(CONN, SAI, "site_code")
-		result = sync_api.bulk_push(SAI, confirm=code)
-		self.assertGreaterEqual(result["queued"], 1)
+		with self.only_customers(ravi, self.customer):
+			result = sync_api.bulk_push(SAI, confirm=code)
+		self.assertEqual((result["queued"], result["skipped"]), (1, 1))  # Ravi queued; the customer without a mobile skipped
+		self.assertEqual([j[2]["customer"] for j in self.jobs], [ravi])
+		self.assertEqual(frappe.db.get_value(RUN, result["run"], ["status", "mapped"]), ("Completed", 1))  # recorded for the audit
 		frappe.set_user("Administrator")
 		self.run_jobs()
 		created = self.created_on(self.sai)
