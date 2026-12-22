@@ -14,7 +14,8 @@ from frappe.tests import UnitTestCase
 from sanvidhi_pos.api import customers as customers_api
 from sanvidhi_pos.services import checkout_service, customer_service
 from sanvidhi_pos.services.customer_service import CustomerBusyError, _claim, _save_mapping
-from sanvidhi_pos.tests.utils import ASFSL, CASHIER, MANAGER, OTHER_CASHIER, PROFILE, SAI, SanvidhiTestCase, make_profile
+from sanvidhi_pos.tests.utils import (ASFSL, CASHIER, MANAGER, OTHER_CASHIER, PROFILE, SAI, SanvidhiTestCase, make_profile,
+	unused_mobile, unused_name_word)
 from sanvidhi_pos.utils.exceptions import CustomerMappingRequired, MappingExistsError, SanvidhiPOSError
 from sanvidhi_pos.utils import selection_token
 from sanvidhi_pos.utils.locks import transaction_guard
@@ -129,15 +130,17 @@ class TestSearch(CustomerTestCase):
 		self.assertEqual(len(r["results"][0]["sources"]), 2)
 
 	def test_formats_and_partial_digits(self):
-		self.asfsl.add_customer("A-RAVI", "Ravi Kumar", mobile_no="(+91) 98765.43210")
-		for q in (MOBILE, "+91 98765 43210", "09876543210", "919876543210", "98765"):
+		mobile = unused_mobile()  # real customers on this site may share any fixed number's digits
+		self.asfsl.add_customer("A-RAVI", "Ravi Kumar", mobile_no=f"(+91) {mobile[:5]}.{mobile[5:]}")
+		for q in (mobile, f"+91 {mobile[:5]} {mobile[5:]}", f"0{mobile}", f"91{mobile}", mobile[:5]):
 			with self.subTest(q=q):
 				self.assertEqual([x["customer_name"] for x in self.find(q)["results"]], ["Ravi Kumar"])
 
 	def test_local_and_linked_customer_is_one_result(self):
-		customer = self.local()
+		surname = unused_name_word()
+		customer = self.local(name=f"Ravi {surname}")
 		self.ensure(customer)
-		for q in ("Ravi", MOBILE):
+		for q in (surname, MOBILE):
 			with self.subTest(q=q):
 				r = self.find(q)
 				self.assertEqual(len(r["results"]), 1, r)
@@ -159,8 +162,9 @@ class TestSearch(CustomerTestCase):
 		self.assertEqual(self.find("R")["results"], [])  # too short: nothing is asked
 
 	def test_by_name(self):
-		self.asfsl.add_customer("A-SUNITA", "Sunita Deshmukh", mobile_no="9988776655")
-		self.assertEqual([x["customer_name"] for x in self.find("sunita")["results"]], ["Sunita Deshmukh"])
+		surname = unused_name_word()
+		self.asfsl.add_customer("A-SUNITA", f"Sunita {surname}", mobile_no="9988776655")
+		self.assertEqual([x["customer_name"] for x in self.find(surname.lower())["results"]], [f"Sunita {surname}"])  # any case
 
 	def test_same_name_without_mobile_is_never_grouped(self):
 		self.asfsl.add_customer("A-ANIL", "Anil Joshi")
@@ -547,7 +551,8 @@ class TestSelectionTokens(CustomerTestCase):
 
 	def setUp(self):
 		super().setUp()
-		self.asfsl.add_customer("A-RAVI", "Ravi Kumar", mobile_no="+91 98765 43210")
+		self.surname = unused_name_word()  # searching by name must find this business customer, not a real one
+		self.asfsl.add_customer("A-RAVI", f"Ravi {self.surname}", mobile_no="+91 98765 43210")
 		frappe.set_user(CASHIER)
 
 	def search(self, q=MOBILE, profile=PROFILE):
@@ -558,7 +563,9 @@ class TestSelectionTokens(CustomerTestCase):
 		self.assertEqual(len(r["results"]), 1)
 		self.assertNotIn("A-RAVI", json.dumps(r, default=str))
 		self.assertEqual(r["results"][0]["mobile_no"], "+91 98765 43210")  # the number the cashier typed
-		self.assertEqual(self.search("ravi")["results"][0]["mobile_no"], "••••••3210")  # found by name: masked
+		by_name = self.search(self.surname.lower())["results"]
+		self.assertEqual(len(by_name), 1)
+		self.assertEqual(by_name[0]["mobile_no"], "••••••3210")  # found by name: masked
 
 	def test_selection_with_a_token(self):
 		hit = self.search()["results"][0]
