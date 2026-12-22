@@ -409,7 +409,7 @@ def release_entry(parenttype: str, parent: str, payment: str, reason: str) -> st
 	if row.posting_status not in (POSTED, VERIFICATION_FAILED) or row.remote_payment_entry != name:
 		raise InvalidStateError(_("This payment has just changed. Reload the page."))
 	_write(row, {"posting_status": "Failed" if row.posting_due else "Not Posted", "remote_payment_entry": None, "posted_on": None,
-		"posting_verified_on": None, "remote_outstanding_after": None, "posting_error": _("Released from {0}: {1}").format(name, reason)[:1000]})
+		"posting_verified_on": None, "remote_outstanding_after": 0, "posting_error": _("Released from {0}: {1}").format(name, reason)[:1000]})
 	reconciliation_service.record_decision(conn.name, _original(row, document), "Released", reason, amount=row.amount, voucher_type="Payment Entry", voucher=name,
 		document=document, payment=row)
 	commit()
