@@ -509,3 +509,7 @@ div.spos-count { container-type: inline-size; }
 .spos-conflict { margin: 6px 0; width: auto; max-width: 100%; }
 .spos-conflict td { padding: 2px 12px 2px 0; overflow-wrap: anywhere; }
 .spos-sync .spos-panel-tools { flex-wrap: wrap; gap: 6px; }
+
+/* checkout result: payments per business */
+.spos-status-pay { margin-top: 6px; width: auto; }
+.spos-status-pay td { padding: 2px 8px 2px 0; white-space: nowrap; }

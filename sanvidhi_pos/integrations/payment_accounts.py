@@ -6,12 +6,16 @@
 Accounts live on the business site, so they are checked there, read-only. A missing account is reported,
 never replaced by another one; suggestions come only from the site's own Mode of Payment and are saved only
 when an administrator accepts them.
+
+The account must be the default account of the Mode of Payment for the connection's company, as configured on the
+business site: the POS posts where ERPNext itself would. A different account is refused, not replaced.
 """
 
 import frappe
 from frappe import _
 
 from sanvidhi_pos.integrations.erpnext_site_client import SiteClient
+from sanvidhi_pos.utils.exceptions import RemoteNotFoundError
 from sanvidhi_pos.utils.payment_methods import MODE, active
 
 ACCOUNT_FIELDS = ["name", "company", "is_group", "disabled", "account_type", "account_currency"]
@@ -25,10 +29,17 @@ def check_rows(conn, rows, client: SiteClient | None = None) -> dict[str, str | 
 	cash = set(frappe.get_all(MODE, filters={"name": ["in", [r.mode_of_payment for r in rows]], "type": "Cash"}, pluck="name"))
 	accounts = {a["name"]: a for a in client.get_list("Account", fields=ACCOUNT_FIELDS,
 		filters={"name": ["in", sorted({r.remote_account for r in rows})]}, limit=len(rows))}
-	modes = {m["name"]: m for m in client.get_list(MODE, fields=["name", "type", "enabled"],
-		filters={"name": ["in", sorted({r.remote_mode_of_payment for r in rows})]}, limit=len(rows))}
+	modes = {name: _mode(client, name) for name in sorted({r.remote_mode_of_payment for r in rows if r.remote_mode_of_payment})}
 	return {r.mode_of_payment: _problem(conn, r, accounts.get(r.remote_account), modes.get(r.remote_mode_of_payment),
 		r.mode_of_payment in cash) for r in rows}
+
+
+def _mode(client: SiteClient, name: str) -> dict | None:
+	"""The Mode of Payment with its accounts per company (read-only), or None if the site has none of that name."""
+	try:
+		return client.get_doc(MODE, name, operation="Payment Accounts")
+	except RemoteNotFoundError:
+		return None
 
 
 def _problem(conn, row, account, mode, is_cash: bool) -> str | None:
@@ -42,6 +53,13 @@ def _problem(conn, row, account, mode, is_cash: bool) -> str | None:
 			row.remote_mode_of_payment, mode.get("type"), row.mode_of_payment)
 	if not account:
 		return _("Account {0} does not exist on the business site.").format(row.remote_account)
+	default = next((a.get("default_account") for a in mode.get("accounts") or [] if a.get("company") == conn.company), None)
+	if not default:
+		return _("Mode of Payment {0} has no default account for {1} on the business site. Set it there first.").format(
+			row.remote_mode_of_payment, conn.company)
+	if default != row.remote_account:
+		return _("Account {0} is not the default account of Mode of Payment {1} for {2} on the business site (that is {3}). Choose {3}, or change the Mode of Payment there.").format(
+			row.remote_account, row.remote_mode_of_payment, conn.company, default)
 	if account.get("company") != conn.company:
 		return _("Account {0} belongs to {1}, not to {2}.").format(row.remote_account, account.get("company"), conn.company)
 	if account.get("is_group"):

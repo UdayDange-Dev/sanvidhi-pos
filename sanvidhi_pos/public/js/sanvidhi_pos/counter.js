@@ -727,7 +727,8 @@
 			row_attr: (i) => `class="${rows[i].status === "Reversed" ? "is-reversed" : ""}"`,
 			rows: rows.map((p) => {
 				const counted = !["Reversed", "Pending", "Failed"].includes(p.status);
-				const posting = p.remote_payment_entry ? `${S.indicator("Posted")} <span class="spos-muted">${esc(p.remote_payment_entry)}</span>`
+				const posting = p.remote_payment_entry ? `${S.indicator(p.posting_status === "Posting" ? "Posted" : p.posting_status)} <span class="spos-muted">${esc(p.remote_payment_entry)}</span>${
+						p.posting_verified_on ? `<div class="spos-muted">${__("Verified on the business · {0} still due there", [m(p.remote_outstanding_after, currency)])}</div>` : ""}`
 					: p.posting_due || p.posting_status !== "Not Posted" ? S.indicator(p.posting_status) : counted ? `<span class="spos-muted">${__("Not posted to ERPNext")}</span>` : "";
 				const actions = [];
 				if (can_settle && p.status === "Recorded") actions.push(`<button type="button" class="btn btn-default btn-xs spos-settle" data-payment="${esc(p.name)}">${__("Mark as settled")}</button>`);
@@ -747,6 +748,8 @@
 		const open = ["Not Posted", "Failed", "Outcome Unknown"].includes(p.posting_status);
 		return [
 			open && p.posting_due ? `<button type="button" class="btn btn-default btn-xs spos-post-retry" data-payment="${esc(p.name)}">${__("Post again")}</button>` : "",
+			// a mismatched entry is only read and checked again; a new one is made only after it was cancelled on the business
+			p.posting_status === "Verification Failed" ? `<button type="button" class="btn btn-default btn-xs spos-post-retry" data-payment="${esc(p.name)}">${__("Check again")}</button>` : "",
 			open ? `<button type="button" class="btn btn-default btn-xs spos-post-link" data-payment="${esc(p.name)}">${__("Link Payment Entry")}</button>` : "",
 			p.intended_site && p.remote_invoice ? `<button type="button" class="btn btn-default btn-xs spos-review-payments" data-site="${esc(p.intended_site)}" data-invoice="${esc(p.remote_invoice)}">${__("Review payments")}</button>` : "",
 		].join("");

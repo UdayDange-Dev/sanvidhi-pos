@@ -127,6 +127,7 @@ class FakeSite:
 		self.calls: list[tuple[str, str]] = []
 		self.invoice_seq = 0
 		self.payment_seq = 0
+		self.on_payment_submit = None
 		self.today = "2026-12-15"  # posting date of the next invoice
 		self.customer_seq = 0
 		# Customers carry ERPNext's `modified` from this clock (one second per change), so incremental reads can be tested.
@@ -579,7 +580,12 @@ class FakeSite:
 	def _insert_payment(self, doc: dict) -> dict:
 		self._check_payment(doc)
 		self.payment_seq += 1
-		row = {**copy.deepcopy(doc), "name": f"ACC-PAY-{self.payment_seq:05d}", "docstatus": 0}
+		refund = doc["payment_type"] == "Pay"
+		bank = next(a for a in self.tables["Account"] if a["name"] == (doc["paid_from"] if refund else doc["paid_to"]))
+		# as ERPNext: the party side is the receivable in the company currency, the other side the account's own
+		currencies = {"paid_from_account_currency": bank["account_currency"] if refund else self.currency,
+			"paid_to_account_currency": self.currency if refund else bank["account_currency"]}
+		row = {**copy.deepcopy(doc), **currencies, "name": f"ACC-PAY-{self.payment_seq:05d}", "docstatus": 0}
 		self.tables["Payment Entry"].append(row)
 		return row
 
@@ -608,7 +614,15 @@ class FakeSite:
 			inv = self._find_invoice(ref["reference_name"])
 			inv["outstanding_amount"] = round(inv["outstanding_amount"] - ref["allocated_amount"], 2)
 		row["docstatus"] = 1
+		if self.on_payment_submit:  # a test changes what the site keeps (another app, a server script, a concurrent entry)
+			self.on_payment_submit(row)
 		return copy.deepcopy(row)
+
+	def set_mode_account(self, mode: str, account: str | None, company: str | None = None):
+		"""The default account of a Mode of Payment for a company, as set on the business site (None removes it)."""
+		company = company or self.company
+		row = next(m for m in self.tables["Mode of Payment"] if m["name"] == mode)
+		row["accounts"] = [a for a in row["accounts"] if a["company"] != company] + ([{"company": company, "default_account": account}] if account else [])
 
 	def _insert_invoice(self, doc: dict) -> dict:
 		if doc.get("company") != self.company:

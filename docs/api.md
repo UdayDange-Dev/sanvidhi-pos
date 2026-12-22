@@ -91,7 +91,7 @@ Unified customer master and synchronisation (see [customer-sync.md](customer-syn
 | `preview_payment(transaction, payments)` | POST | SELL + owner | How the payments would be shared: `{total, collected, excess, remaining_due, pending, needs_customer, businesses}`. Saves nothing. |
 | `back_to_cart(transaction)` | POST | SELL + owner | Leave the preview; remote drafts are deleted. |
 | `cancel_transaction(transaction)` | POST | SELL + owner | Cancel a Draft/Pending transaction (deletes remote drafts). Submitted invoices are never cancelled. |
-| `get_status(transaction)` | GET | VIEW + access | Status of the transaction and every batch. |
+| `get_status(transaction)` | GET | VIEW + access | Status of the transaction and every batch. Per batch also `collected`, `remaining_due` and `payments` (`mode_of_payment`, `amount`, `posting`: a posting status or `Off`, `payment_entry` once Posted; no posting errors). `posting_pending`: a posting started by this checkout is still running. |
 | `record_payments(transaction, payments, due_amount?)` | POST | SELL + owner | Save the payments of a review, correct those of a sale (managers; old rows become Reversed), or record the refunds of a completed return. `[{mode_of_payment, amount, reference_no?, status?}]`, `status` Recorded, Pending or Failed; refunds also need `intended_site`. |
 | `duplicate_references(transaction, payments)` | GET | SELL + owner | Transaction IDs already recorded for the same method (warning only). |
 
@@ -104,7 +104,7 @@ Unified customer master and synchronisation (see [customer-sync.md](customer-syn
 | `settle_payment(transaction, payment, reference?, settled_on?)` | POST | MANAGE | Mark one recorded payment as settled. Cash needs a closed, reviewed session; others a reference. |
 | `get_receipt(transaction)` | GET | VIEW + access | Consolidated receipt data. |
 | `retry_failed(transaction)` | POST | MANAGE | Retry only the non-submitted batches (reconciling first). |
-| `recovery_queue(section?, start=0, page_length=50)` | GET | MANAGE + Auditor | Without `section`: `can_retry` and the first page of every list: `batches` (Failed / Submitting), `payments` (posting Failed / Outcome Unknown / Posting) and `transactions` (Partially Completed / Failed / Processing), each with `<list>_more` and `<list>_total`. With `section` = one of them: that list's page as `{rows, has_more, total}`. |
+| `recovery_queue(section?, start=0, page_length=50)` | GET | MANAGE + Auditor | Without `section`: `can_retry` and the first page of every list: `batches` (Failed / Submitting), `payments` (posting Failed / Outcome Unknown / Posting / Verification Failed) and `transactions` (Partially Completed / Failed / Processing), each with `<list>_more` and `<list>_total`. With `section` = one of them: that list's page as `{rows, has_more, total}`. |
 
 ## `api.dues`
 

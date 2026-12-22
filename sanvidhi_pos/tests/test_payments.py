@@ -345,6 +345,7 @@ class TestPaymentAccounts(SanvidhiTestCase):
 		return frappe.get_doc(CONN, conn).payment_accounts
 
 	def test_valid_accounts_per_company(self):
+		self.asfsl.set_mode_account("UPI", "UPI Clearing - AST")  # the business's own default for UPI
 		rows = self.save_accounts(("Cash", "Cash", "Cash - AST"), ("UPI", "UPI", "UPI Clearing - AST"))
 		self.assertEqual([r.check_status for r in rows], ["Valid", "Valid"])
 		self.assertFalse(frappe.get_doc(CONN, SAI).payment_accounts)  # each business has its own mapping

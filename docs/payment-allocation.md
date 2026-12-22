@@ -106,17 +106,32 @@ one tender. The transaction ID of a UPI or card payment is kept on every row. *D
 **Off by default.** An administrator switches on *Post Payments to ERPNext* per Site Connection, after every method
 has a valid account. Only payments recorded while it is on are posted. Older ones never are.
 
-Each payment row becomes one Payment Entry against its invoice, in the background after the invoice exists:
-customer, company, mapped Mode of Payment and account, amount, transaction ID, date, and the key `[SPOS:<key>]` in
-the remarks. Refunds use type *Pay* against the credit note.
+Each payment row becomes one Payment Entry against its invoice: customer, company, mapped Mode of Payment and
+account, amount, transaction ID, date, and the key `[SPOS:<key>]` in the remarks. Refunds use type *Pay* against the
+credit note. Due never becomes a Payment Entry.
+
+**When.** At checkout, in the same background job that submits the invoices, right after they are recorded: a payment
+is posted only for a business whose Sales Invoice is submitted. A business whose invoice failed posts nothing; its
+payments wait for the invoice (Invoice Recovery → Retry), and the other businesses' invoices and entries are kept.
+Due collections, refunds, corrections and everything left over are posted by the queue and the scheduler as before.
+
+**The account.** The account mapped for a method must be the default account of the mapped Mode of Payment for the
+connection's company, as set on the business site (*Mode of Payment → Accounts*). Another account is refused when
+the mapping is saved, and again just before each posting if the business changed it since. Nothing is replaced.
+
+**Read back.** After submitting, the POS reads the entry and the invoice back from the site: submitted, company,
+direction, customer, currency, Mode of Payment, account, amount, exactly one allocation to this invoice of this
+amount, the payment's key, and the invoice's outstanding amount lowered by exactly this payment. The time and the
+outstanding amount read back are stored on the payment (`posting_verified_on`, `remote_outstanding_after`).
 
 | Posting status | Meaning | Next |
 |---|---|---|
 | Not Posted | Waiting, or posting is off | Automatic if it was marked for posting |
 | Posting | A worker is sending it | — |
-| Posted | The Payment Entry exists; its name is stored | — |
+| Posted | The Payment Entry exists, was read back and matches; its name is stored | — |
+| Verification Failed | The entry exists (its name is kept) but does not match: the reason is stored | Nothing automatic touches it. A manager checks it on the site: *Check again* only reads it again; after the wrong entry was cancelled there, *Check again* makes the correct one |
 | Failed | The site refused it | A manager fixes the cause, then *Post again* or *Link Payment Entry* |
-| Outcome Unknown | No clear answer after sending | The site is asked after 3 minutes, before anything is repeated |
+| Outcome Unknown | No clear answer after sending, or the entry could not be read back | The site is asked after 3 minutes, before anything is repeated |
 
 **Allocation status** on the transaction page is derived per business: *Pending*, *Confirmed*, *Partially
 Completed*, *Recovery Required* or *Reconciled* (every payment settled).
@@ -188,6 +203,8 @@ correction marks the old rows *Reversed* and adds new ones. Credentials stay on 
 | *No valid account for …* | Administrator: *Set Payment Accounts* on the Site Connection. |
 | Posting *Failed* | Read the reason in Invoice Recovery, fix it on the business site, then *Post again*. |
 | Posting *Outcome Unknown* | Wait 3 minutes; it is checked automatically. Then *Post again*, which looks for the entry first. |
+| Posting *Verification Failed* | Open the entry on the business site and compare it with the reason shown. If the entry is right after all, *Check again*. If it is wrong, cancel it there, then *Check again*: the correct entry is made once. |
+| *… is not the default account of Mode of Payment …* | Choose the Mode of Payment's default account in *Set Payment Accounts*, or change the default on the business site. |
 | *More than one Payment Entry carries this key* | Cancel the extra one on the business site, then *Post again*. |
 | Wrong amount entered | Not posted or settled: *Correct payments* or *Reverse*. Posted: cancel the entry in that business's ERPNext and have an accountant correct it. |
 

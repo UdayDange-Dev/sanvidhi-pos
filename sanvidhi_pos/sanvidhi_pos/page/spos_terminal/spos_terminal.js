@@ -1358,15 +1358,31 @@ class SposTerminal {
 		const d = new frappe.ui.Dialog({ title: __("Checkout {0}", [txn]), size: "large", fields: [{ fieldtype: "HTML", fieldname: "body" }] });
 		const final = ["Completed", "Partially Completed", "Failed", "Cancelled"];
 		let timer = null;
+		const opened = Date.now();
 		const on_rt = (data) => data && data.name === txn && poll();
 		const stop = () => {
 			clearInterval(timer);
 			frappe.realtime.off("sanvidhi_pos_transaction", on_rt);
 		};
+		// What the cashier may see about a Payment Entry: no errors and no retries (those are for managers).
+		const POSTING = {
+			Posted: [__("Posted"), "green"], Posting: [__("Posting…"), "blue"], "Not Posted": [__("Posting…"), "blue"],
+			"Outcome Unknown": [__("Will be checked again"), "orange"], Failed: [__("Needs a manager"), "red"],
+			"Verification Failed": [__("Needs a manager"), "red"], Off: [__("Not sent to ERPNext"), "gray"],
+		};
+		const posting_pill = (p, pending) => {
+			const [label, color] = p.posting === "Not Posted" && !pending ? [__("Will be retried"), "orange"] : POSTING[p.posting] || [S.esc(p.posting), "gray"];
+			return `<span class="indicator-pill ${color}">${label}</span>`;
+		};
+		const pay_rows = (b, pending) => (b.payments || []).length ? `<table class="spos-table spos-status-pay"><tbody>${b.payments.map((p) => `<tr>
+				<td>${S.esc(p.mode_of_payment)}</td><td class="text-right">${S.money(p.amount, b.currency)}</td>
+				<td>${posting_pill(p, pending)}${p.payment_entry ? ` <span class="spos-refs">${S.esc(p.payment_entry)}</span>` : ""}</td></tr>`).join("")}</tbody></table>` : "";
 		const render = (st) => {
 			const sites = (st.batches || []).map((b) => `<div class="spos-status-site">
 				<div>${S.site_badge(b.site_name, b.site_connection)} <b>${S.esc(b.remote_invoice || "")}</b>
-					${b.last_error ? `<div class="spos-error-text">${S.esc(b.last_error)}</div>` : ""}</div>
+					${b.last_error ? `<div class="spos-error-text">${S.esc(b.last_error)}</div>` : ""}
+					${b.status === "Submitted" && b.collected != null ? `<div class="spos-muted">${__("Paid {0} · still due {1}", [S.money(b.collected, b.currency), S.money(b.remaining_due, b.currency)])}</div>` : ""}
+					${b.status === "Submitted" ? pay_rows(b, st.posting_pending) : ""}</div>
 				<div class="text-right">${S.indicator(b.status)}<div>${S.money(b.rounded_total || b.grand_total, b.currency)}</div></div></div>`).join("");
 			const msg = {
 				Processing: __("Submitting invoices on each business…"),
@@ -1380,8 +1396,11 @@ class SposTerminal {
 				remaining_due: balances.reduce((a, b) => a + flt(b.remaining), 0),
 				businesses: balances.map((b) => ({ ...b, amount: b.total, allocated: b.collected })),
 			})}` : "";
-			d.fields_dict.body.$wrapper.html(`<div style="margin-bottom:10px">${S.indicator(st.status)} <span class="spos-muted">${S.esc(msg)}</span></div>${sites}${pay}`);
-			if (final.includes(st.status)) {
+			const posting_note = st.posting_pending && final.includes(st.status)
+				? `<div class="spos-muted" style="margin-bottom:10px">${__("Recording the payments on each business…")}</div>` : "";
+			d.fields_dict.body.$wrapper.html(`<div style="margin-bottom:10px">${S.indicator(st.status)} <span class="spos-muted">${S.esc(msg)}</span></div>${posting_note}${sites}${pay}`);
+			// keep watching while the payments are being posted, for at most two minutes (the rest runs in the background)
+			if (final.includes(st.status) && (!st.posting_pending || Date.now() - opened > 120000)) {
 				stop();
 				if (st.status !== "Failed" && st.status !== "Cancelled") {
 					d.set_primary_action(__("Receipt"), () => S.show_receipt(txn));

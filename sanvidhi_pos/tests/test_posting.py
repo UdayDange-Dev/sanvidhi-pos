@@ -25,10 +25,16 @@ ACCOUNTS = ((CASH, "Cash", "Cash - AST"), ("Cash", "Cash", "Cash - AST"), (UPI, 
 
 
 class PostingTestCase(DueTestCase):
-	def switch_on(self, *sites, accounts=ACCOUNTS):
+	def switch_on(self, *sites, accounts=ACCOUNTS, set_defaults=True):
+		"""Posting on, with each method's account. set_defaults: the business has set those accounts as the default
+		accounts of its Modes of Payment, as a correctly configured ERPNext does (the POS requires it)."""
 		user = frappe.session.user
 		frappe.set_user("Administrator")
 		for site in sites or (ASFSL, SAI):
+			if set_defaults:
+				fake = {ASFSL: self.asfsl, SAI: self.sai}[site]
+				for _method, mode, account in accounts:
+					fake.set_mode_account(mode, account)
 			doc = frappe.get_doc(CONN, site)
 			doc.set("payment_accounts", [dict(zip(("mode_of_payment", "remote_mode_of_payment", "remote_account"), a, strict=True)) for a in accounts])
 			doc.post_payments = 1
@@ -45,8 +51,8 @@ class PostingTestCase(DueTestCase):
 			frappe.db.set_value(PAYMENT, p, {"last_posting_attempt": then, "recorded_on": then}, update_modified=False)
 
 	def sold_not_posted(self, *args):
-		"""A sale whose background job has not run yet."""
-		with patch.object(posting_service, "enqueue"):
+		"""A sale whose posting has not run yet (neither inline in the checkout job nor queued)."""
+		with patch.object(posting_service, "enqueue"), patch.object(posting_service, "post_all"):
 			return self.sold(*args)
 
 

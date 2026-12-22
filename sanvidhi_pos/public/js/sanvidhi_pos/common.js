@@ -39,6 +39,7 @@
 		Posting: "blue",
 		Posted: "green",
 		"Outcome Unknown": "orange",
+		"Verification Failed": "red",
 		Reversed: "gray",
 		Collected: "green",
 		Unpaid: "red",
@@ -287,8 +288,11 @@
 						.map((t) => `<div><span>${esc(t.description)}</span><span>${money(t.tax_amount, b.currency)}</span></div>`)
 						.join("")}
 					<div class="spos-r-grand"><span>${__("Total ({0})", [esc(b.company)])}</span><span>${money(b.rounded_total || b.grand_total, b.currency)}</span></div>
-					${flt(r.due) && b.collected != null ? `<div><span>${__("Paid now")}</span><span>${money(b.collected, b.currency)}</span></div>
-						<div><span>${__("Still due")}</span><span>${money(b.remaining_due, b.currency)}</span></div>` : ""}
+					${!r.is_return && b.collected != null ? `<div><span>${__("Paid now")}</span><span>${money(b.collected, b.currency)}</span></div>` : ""}
+					${!r.is_return && flt(b.remaining_due) > 0 ? `<div><span>${__("Still due")}</span><span>${money(b.remaining_due, b.currency)}</span></div>` : ""}
+					${(b.payment_entries || [])
+						.map((e) => `<div class="spos-r-muted"><span>${__("Payment Entry {0} · {1}", [esc(e.payment_entry), esc(e.mode_of_payment)])}</span><span>${money(e.amount, b.currency)}</span></div>`)
+						.join("")}
 				</div>
 			</div>`
 			)
