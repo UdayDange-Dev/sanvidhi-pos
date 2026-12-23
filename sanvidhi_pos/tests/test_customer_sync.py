@@ -7,6 +7,7 @@ Every business site is a fake (tests/fake_site.py); nothing here reaches a real 
 captured and run by the test, in order, so each step can be checked."""
 
 import json
+import random
 from unittest.mock import patch
 
 import frappe
@@ -25,6 +26,7 @@ from sanvidhi_pos.utils.exceptions import MappingExistsError
 MAPPING, EVENT, RUN, CONN = sync.MAPPING, sync.EVENT, sync.RUN, sync.CONNECTION
 SINCE = "2026-12-01 00:00:00"
 MOBILE, NORM = "9876543210", "919876543210"
+REAL_JOB_ACTIVE = sync._job_active  # before any test patches it
 
 
 # ------------------------------------------------------------------------------------------------ pure rules
@@ -722,3 +724,125 @@ class TestCheckoutAndWalkIn(SyncTestCase):
 		sync.reconcile_site(ASFSL, "full")
 		self.assertFalse([c for c in self.sai.tables["Customer"] if c["name"].startswith("Walk-in") and c["name"] != "Walk-in SAI"])
 		self.assertEqual(cs.check_walk_in(SAI)["state"], "not_configured")
+
+
+class TestImportRuns(SyncTestCase):
+	"""A run is never left "Running" without a job: a second Sync Customers while one runs reports the running one,
+	and runs whose job was dropped or died are closed."""
+
+	def setUp(self):
+		super().setUp()
+		self.active: set[str] = set()  # job ids the fake queue reports as queued or running
+		p = patch.object(sync, "_job_active", side_effect=lambda job_id: job_id in self.active)
+		p.start()
+		self.addCleanup(p.stop)
+
+	def running(self, site=ASFSL):
+		return frappe.get_all(RUN, filters={"site_connection": site, "status": "Running"}, pluck="name")
+
+	def age(self, run, minutes=10):
+		frappe.db.set_value(RUN, run, "started_on", frappe.utils.add_to_date(frappe.utils.now_datetime(), minutes=-minutes), update_modified=False)
+
+	def call_api(self, **kwargs):
+		frappe.set_user(MANAGER)
+		frappe.local.request_ip = f"198.51.100.{random.randint(1, 254)}"
+		self.addCleanup(setattr, frappe.local, "request_ip", None)
+		try:
+			return sync_api.sync_customers(**kwargs)
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_normal_run_completes(self):
+		self.asfsl.add_customer("CUST-A1", "Ravi Kumar", mobile_no=MOBILE)
+		started = sync.start_import(ASFSL, "Administrator")
+		self.assertTrue(started["started"])
+		self.assertEqual([j[1] for j in self.jobs], ["spos-cust-reconcile::" + ASFSL])
+		self.run_jobs()
+		self.assertEqual(frappe.db.get_value(RUN, started["run"], ["status", "imported"]), ("Completed", 1))
+		self.assertEqual(self.running(), [])
+
+	def test_second_import_while_one_runs_reports_the_running_one(self):
+		first = self.call_api(site_connection=ASFSL)
+		self.assertEqual(len(first["runs"]), 1)
+		self.active.add("spos-cust-reconcile::" + ASFSL)  # the job is queued
+		second = self.call_api(site_connection=ASFSL)
+		self.assertEqual((second["runs"], second["already_running"]), ([], [{"site": ASFSL, "run": first["runs"][0]}]))
+		self.assertEqual(self.running(), first["runs"])  # no second "Running" run without a job
+		self.assertEqual(len(self.jobs), 1)
+		# The first finishes; the next click starts a new run.
+		self.active.clear()
+		self.run_jobs()
+		self.assertEqual(frappe.db.get_value(RUN, first["runs"][0], "status"), "Completed")
+		third = self.call_api(site_connection=ASFSL)
+		self.assertEqual(len(third["runs"]), 1)
+		self.assertNotEqual(third["runs"], first["runs"])
+
+	def test_import_while_a_scheduled_reconcile_runs_is_not_started(self):
+		self.active.add("spos-cust-reconcile::" + ASFSL)  # a scheduled reconcile, which makes its own run when it starts
+		result = sync.start_import(ASFSL, "Administrator")
+		self.assertEqual((result["started"], result["run"]), (False, None))
+		self.assertEqual((self.running(), self.jobs), ([], []))
+
+	def test_other_businesses_are_not_held_up(self):
+		self.active.add("spos-cust-reconcile::" + ASFSL)
+		# Only the two test businesses, not the development site's real connections.
+		with patch.object(sync_api, "_sites", return_value=[frappe._dict(name=ASFSL), frappe._dict(name=SAI)]):
+			result = self.call_api()
+		self.assertEqual([a["site"] for a in result["already_running"]], [ASFSL])
+		self.assertEqual(len(result["runs"]), 1)
+		self.assertEqual(self.running(SAI), result["runs"])
+
+	def test_failed_run_is_finished_and_the_next_starts(self):
+		self.asfsl.down = True
+		started = sync.start_import(ASFSL, "Administrator")
+		self.run_jobs()
+		self.assertEqual(frappe.db.get_value(RUN, started["run"], "status"), "Failed")
+		self.asfsl.down = False
+		self.assertTrue(sync.start_import(ASFSL, "Administrator")["started"])
+
+	def test_unexpected_error_still_finishes_the_run(self):
+		started = sync.start_import(ASFSL, "Administrator")
+		with patch.object(sync, "process_remote", side_effect=ZeroDivisionError("boom")), patch.object(sync, "_flag_missing", side_effect=KeyError("x")):
+			self.asfsl.add_customer("CUST-A1", "Ravi Kumar", mobile_no=MOBILE)
+			with self.assertRaises(KeyError):
+				self.run_jobs()
+		status, message = frappe.db.get_value(RUN, started["run"], ["status", "message"])
+		self.assertEqual(status, "Failed")
+		self.assertIn("unexpected error", message)
+
+	def test_interrupted_run_is_closed_after_the_grace_period(self):
+		started = sync.start_import(ASFSL, "Administrator")
+		self.jobs.clear()  # the worker died: the job is gone, the run still says Running
+		# Scoped to the test business: the development site may hold runs of its own real businesses.
+		self.assertEqual(sync.close_stale_runs(ASFSL), 0)  # too recent: its job may not have started yet
+		self.age(started["run"])
+		self.active.add("spos-cust-reconcile::" + ASFSL)
+		self.assertEqual(sync.close_stale_runs(ASFSL), 0)  # a job for the business is still there: left alone
+		self.active.clear()
+		self.assertEqual(sync.close_stale_runs(ASFSL), 1)
+		status, message, counts = frappe.db.get_value(RUN, started["run"], ["status", "message", "scanned"])
+		self.assertEqual(status, "Failed")
+		self.assertIn("Interrupted", message)
+		self.assertTrue(frappe.db.exists("Sanvidhi Operation Log", {"site_connection": ASFSL, "message": ["like", f"{started['run']}: closed%"]}))
+
+	def test_dropped_run_from_before_the_fix_is_cleaned_up_on_the_next_click(self):
+		orphan = sync._start_run(ASFSL, "Import", "Administrator")  # as the old code left it: a run with no job
+		self.age(orphan)
+		result = sync.start_import(ASFSL, "Administrator")
+		self.assertTrue(result["started"])
+		self.assertEqual(frappe.db.get_value(RUN, orphan, "status"), "Failed")
+		self.assertEqual(self.running(), [result["run"]])
+
+	def test_process_due_closes_stale_runs(self):
+		orphan = sync._start_run(SAI, "Import", "Administrator")
+		self.age(orphan)
+		sync.process_due()
+		self.assertEqual(frappe.db.get_value(RUN, orphan, "status"), "Failed")
+
+	def test_queue_unreachable_counts_as_busy(self):
+		from frappe.utils import background_jobs
+
+		with patch.object(background_jobs, "is_job_enqueued", side_effect=ConnectionError("redis down")):
+			self.assertTrue(REAL_JOB_ACTIVE("spos-cust-reconcile::" + ASFSL))
+		with patch.object(background_jobs, "is_job_enqueued", return_value=False):
+			self.assertFalse(REAL_JOB_ACTIVE("spos-cust-reconcile::" + ASFSL))

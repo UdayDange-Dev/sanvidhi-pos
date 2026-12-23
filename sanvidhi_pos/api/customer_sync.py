@@ -183,14 +183,18 @@ def sync_customers(site_connection: str | None = None) -> dict:
 	"""Sync Customers: import each business's customers into the POS (read-only on the businesses; nothing is pushed)."""
 	_require_manager()
 	sites = [_require_site(site_connection)] if site_connection else [s.name for s in _sites()]
-	runs = []
+	runs, already_running = [], []
 	for site in sites:
-		run = sync._start_run(site, "Import", frappe.session.user)
-		sync._enqueue("reconcile_site", f"spos-cust-reconcile::{site}", site=site, mode="import", run=run, user=frappe.session.user)
-		runs.append(run)
-	log_operation("Customer Sync", "Info", message=f"import queued for {', '.join(sites)} by {frappe.session.user}")
+		result = sync.start_import(site, frappe.session.user)
+		if result["started"]:
+			runs.append(result["run"])
+		else:
+			already_running.append({"site": site, "run": result["run"]})
+	started = [s for s in sites if s not in {a["site"] for a in already_running}]
+	log_operation("Customer Sync", "Info", message=f"import queued for {', '.join(started) or 'none'}"
+		+ (f", already running for {', '.join(a['site'] for a in already_running)}" if already_running else "") + f" by {frappe.session.user}")
 	commit()
-	return {"runs": runs}
+	return {"runs": runs, "already_running": already_running}
 
 
 @frappe.whitelist(methods=["POST"])
