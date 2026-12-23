@@ -185,7 +185,8 @@ class SposCustomers {
 
 	async run_import(site) {
 		const r = await this.S.call("customer_sync.sync_customers", { site_connection: site }, { freeze: true });
-		frappe.show_alert({ message: __("Customer sync started ({0} businesses). It runs in the background.", [r.runs.length]), indicator: "blue" }, 6);
+		if (r.runs.length) frappe.show_alert({ message: __("Customer sync started ({0} businesses). It runs in the background.", [r.runs.length]), indicator: "blue" }, 6);
+		if ((r.already_running || []).length) frappe.show_alert({ message: __("Customer sync is already running for {0}. Wait for it to finish.", [r.already_running.map((a) => this.S.esc(a.site)).join(", ")]), indicator: "orange" }, 6);
 		setTimeout(() => this.sync_open && this.load_sync(), 1500);
 	}
 

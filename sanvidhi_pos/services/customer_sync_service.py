@@ -670,6 +670,60 @@ def _start_run(site: str, run_type: str, user: str | None = None) -> str:
 	return doc.name
 
 
+# A run is "Running" until its job finishes it. A run whose job never started (dropped as a duplicate) or died (worker
+# killed, timeout) would stay "Running" for ever; such runs are closed once no reconcile job exists for their business.
+STALE_RUN_GRACE_MINUTES = 2
+
+
+def _reconcile_job_id(site: str) -> str:
+	return f"spos-cust-reconcile::{site}"
+
+
+def _job_active(job_id: str) -> bool:
+	"""Whether a background job with this id is queued or running. Unknown (queue unreachable) counts as active, so a
+	second import is never started blindly."""
+	from frappe.utils.background_jobs import is_job_enqueued
+
+	try:
+		return bool(is_job_enqueued(job_id))
+	except Exception:
+		return True
+
+
+def close_stale_runs(site: str | None = None) -> int:
+	"""Mark Failed every run still "Running" after the grace period while no reconcile job is queued or running for its
+	business. Its counts so far are kept. Returns how many were closed."""
+	filters = {"status": "Running", "started_on": ["<", add_to_date(now_datetime(), minutes=-STALE_RUN_GRACE_MINUTES)]}
+	if site:
+		filters["site_connection"] = site
+	closed = 0
+	for r in frappe.get_all(RUN, filters=filters, fields=["name", "site_connection"], order_by="creation asc"):
+		if _job_active(_reconcile_job_id(r.site_connection)):
+			continue
+		frappe.db.set_value(RUN, r.name, {"status": "Failed", "finished_on": now_datetime(),
+			"message": _("Interrupted: no sync job was running for this run. Start Sync Customers again if needed.")}, update_modified=False)
+		log_operation("Customer Sync", "Failed", site=r.site_connection, message=f"{r.name}: closed, no sync job was running for it")
+		closed += 1
+	if closed:
+		commit()
+	return closed
+
+
+def start_import(site: str, user: str | None = None) -> dict:
+	"""Start the manager's Sync Customers for one business, unless one is already running there.
+
+	One start at a time per business (row lock on the connection): a second click, or a click while a scheduled
+	reconcile runs, returns the run in progress instead of leaving a run that no job will ever finish."""
+	close_stale_runs(site)  # first: it commits, which would release the lock below
+	frappe.db.get_value(CONNECTION, site, "name", for_update=True)
+	running = frappe.db.get_value(RUN, {"site_connection": site, "status": "Running"}, "name", order_by="creation desc")
+	if running or _job_active(_reconcile_job_id(site)):
+		return {"site": site, "run": running, "started": False}
+	run = _start_run(site, "Import", user)
+	_enqueue("reconcile_site", _reconcile_job_id(site), site=site, mode="import", run=run, user=user or frappe.session.user)
+	return {"site": site, "run": run, "started": True}
+
+
 def reconcile_site(site: str, mode: str = "incremental", run: str | None = None, user: str | None = None) -> dict:
 	"""Read a business's customers page by page and process each one.
 
@@ -682,7 +736,7 @@ def reconcile_site(site: str, mode: str = "incremental", run: str | None = None,
 	counts = dict.fromkeys(("scanned", "imported", "mapped", "updated", "skipped", "duplicate", "conflicts", "failed"), 0)
 	outcome_field = {"imported": "imported", "mapped": "mapped", "updated": "updated", "unchanged": "skipped", "skipped": "skipped",
 		"verify": "duplicate", "conflict": "conflicts"}
-	status, message = "Completed", None
+	status, message, unexpected = "Completed", None, None
 	try:
 		conn = get_connection(site, purpose="customers")
 		if mode == "incremental" and not conn.auto_customer_sync:
@@ -733,8 +787,14 @@ def reconcile_site(site: str, mode: str = "incremental", run: str | None = None,
 		rollback()
 		status, message = "Failed", cs._safe(e)
 		log_operation("Customer Sync", "Failed", site=site, message=f"{run_type}: {message}")
+	except Exception as e:  # an unexpected error still finishes the run, then surfaces in the job log
+		rollback()
+		status, message, unexpected = "Failed", _("Stopped by an unexpected error: {0}").format(cs._safe(e)), e
+		log_operation("Customer Sync", "Failed", site=site, message=f"{run_type}: {message}")
 	frappe.db.set_value(RUN, run, {**counts, "status": status, "message": message, "finished_on": now_datetime()}, update_modified=False)
 	commit()
+	if unexpected:
+		raise unexpected
 	return {"run": run, "status": status, "message": message, **counts}
 
 
@@ -792,7 +852,8 @@ def bulk_push(site: str, user: str | None = None) -> dict:
 
 
 def process_due() -> None:
-	"""Every 5 minutes: events and pushes whose retry time has come."""
+	"""Every 5 minutes: events and pushes whose retry time has come, and runs left "Running" without a job."""
+	close_stale_runs()
 	now = now_datetime()
 	# "is set" first: Frappe compares an empty datetime as the earliest date, which would retry exhausted items forever.
 	for ev in frappe.get_all(EVENT, filters=[["status", "in", ["Queued", "Failed"]], ["next_retry_on", "is", "set"], ["next_retry_on", "<=", now]],
